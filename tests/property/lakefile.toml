@@ -34,3 +34,7 @@ globs = ["Property.+"]
 [[lean_exe]]
 name = "hash-property"
 root = "Property.Hash"
+
+[[lean_exe]]
+name = "spec-property"
+root = "Property.Spec"
