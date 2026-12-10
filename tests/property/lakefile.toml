@@ -1,0 +1,25 @@
+# Property tests of leanSPHINCS, written with lean-hedgehog.
+# A separate package outside formal/, so the proofs gain no dependency and
+# formal/BUILT, which hashes every Lean source under formal/, stays as it is.
+name = "leanSphincsProperty"
+# The dependencies of formal/ are already fetched and built there.
+packagesDir = "../../formal/.lake/packages"
+defaultTargets = []
+
+[leanOptions]
+autoImplicit = false
+
+[[require]]
+name = "leansphincs"
+path = "../../formal"
+
+# lean-hedgehog v0.3.0.
+[[require]]
+name = "hedgehog"
+git = "https://github.com/hedgehogqa/lean-hedgehog"
+rev = "c02708fbdb383f29a2f943bba1e494f05777bc4f"
+
+# What every driver shares: generators, hexadecimal, the oracle process,
+# and the scheme run over Keccak-f[1600].
+[[lean_lib]]
+name = "Support"
