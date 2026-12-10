@@ -23,3 +23,14 @@ rev = "c02708fbdb383f29a2f943bba1e494f05777bc4f"
 # and the scheme run over Keccak-f[1600].
 [[lean_lib]]
 name = "Support"
+
+# The drivers and what they import.
+[[lean_lib]]
+name = "Property"
+globs = ["Property.+"]
+
+# No driver is a default target:
+#     lake exe hash-property [cases]
+[[lean_exe]]
+name = "hash-property"
+root = "Property.Hash"
