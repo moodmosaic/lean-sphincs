@@ -1,4 +1,4 @@
-import Property.Evm.Call
+import Property.Evm.Game
 
 /-!
 # The EVM verifier against the specification
@@ -18,10 +18,13 @@ so a byte that the verifier hashes and the specification does not is seen even w
 The gas that the execution specs charge is held to the model and the bound of `evm/gas.json`, which Foundry
 measured.
 
+`Property/Evm/Game.lean` keeps what the keys have signed, and holds the three verifiers to it after each command.
+
 ```
 (cd ../../evm && forge build)     # Once: the bytecode.
 lake exe evm-property             # 100 cases of each.
 lake exe evm-property 2000
+MADHOUSE=1 lake exe evm-property  # The scenario of `Property/Evm/Game.lean` in random sequences.
 ```
 -/
 
@@ -259,15 +262,18 @@ def main (args : List String) : IO UInt32 := do
   let some bound := ((← oracle.askIO ["bound"]).splitOn "\t").getLast?.bind String.toNat?
     | throw (IO.userError "the oracle gave no bound")
   -- Another bytecode in the verifier's place has the same answers, and a gas of its own.
+  let mode ← Mode.fromEnv
   -- A shrink of these signs and calls again, half a second each: a hundred are enough to read a failure.
   let slow := 100
+  let game := ("what the keys have signed is what the three verifiers take", signed mode ⟨oracle, selector⟩ cases)
   if (← IO.getEnv "LEANSPHINCS_VERIFIER_RUNTIME").isSome then
     let ok ← checkGroup "evm, another bytecode" [
       ("the vectors of the Foundry test", (vectors oracle selector false).withTests 1),
       ("the verifier answers as the specification, hash by hash",
         (((answersAsSpec oracle selector none).withTests cases).withCoverFrom 300).withShrinks slow),
       ("a root one bit from the key's is refused",
-        (((rootCompared oracle selector).withTests cases).withCoverFrom 300).withShrinks slow)] select
+        (((rootCompared oracle selector).withTests cases).withCoverFrom 300).withShrinks slow),
+      game] select
     return (if ok then 0 else 1)
   let ok ← checkGroup "evm" [
     ("the vectors of the Foundry test, and their gas", (vectors oracle selector true).withTests 1),
@@ -276,7 +282,8 @@ def main (args : List String) : IO UInt32 := do
     ("the verifier answers as the specification, hash by hash",
       (((answersAsSpec oracle selector (some bound)).withTests cases).withCoverFrom 300).withShrinks slow),
     ("a root one bit from the key's is refused",
-      (((rootCompared oracle selector).withTests cases).withCoverFrom 300).withShrinks slow)] select
+      (((rootCompared oracle selector).withTests cases).withCoverFrom 300).withShrinks slow),
+    game] select
   -- Each of these fails, and the group passes while it does: findings/evm.md.
   let found ← checkGroup "evm, findings" [
     ("a refused call uses no more gas than the recorded bound", refusedWithinGasBound oracle selector bound),
