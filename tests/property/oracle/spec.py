@@ -1,0 +1,246 @@
+"""evm/sphincs.py, function by function, on native hashes; and the numbers of scripts/scheme.py."""
+
+#     be <width> <x>
+#     adrs <layer> <tree> <type> <keypair> <word2> <word3>
+#     th <P> <address> <x>
+#     secrets <P> <S> <count> <address>
+#     chunks <x> <size>
+#     merkle <node> <leaves>                        The levels, leaves first.
+#     climb <node> <value> <index> <path>
+#     chain <P> <layer> <tree> <leaf> <i> <value> <start> <stop>
+#     digits <P> <layer> <tree> <leaf> <M> <counter>
+#     wotssecrets <P> <S> <layer> <tree> <leaf>
+#     wotspk <P> <S> <layer> <tree> <leaf>
+#     counter <P> <layer> <tree> <leaf> <M> <attempts> <c>
+#     counterofsum <P> <layer> <tree> <leaf> <M> <total> <attempts>
+#     wotssign <P> <S> <layer> <tree> <leaf> <M>
+#     wotspkfromsig <P> <layer> <tree> <leaf> <M> <sig>
+#     forssign <P> <S> <tree> <leaf> <indices>      `<key> <sig>`
+#     forspkfromsig <P> <tree> <leaf> <indices> <sig>
+#     digest <R> <P> <root> <m>                     `<index> <indices>`
+#     position <index> <layer>                      `<tree> <leaf>`
+#     keygen <S> <b>                                `<pk> <prf> <kept> <surrogates>`
+#     randomizer <P> <root> <b> <m> <attempts> <R>  `<R> <index> <indices>`
+#     start <S> <b> <m>                             The first randomizer that `sign` tries, as a number.
+#     signlayer <S> <b> <index> <layer> <M>         `<sig> <root>`
+#     sign <S> <b> <m>
+#     verify <pk> <m> <sig>
+#     model                                         The numbers of scripts/scheme.py, `name=value` each.
+#     keygencost <b>                                `<permutations> <hash calls>` of scripts/scheme.py.
+#     signedrandomizer <P> <prf> <root> <b> <m>     The randomizer of what `sphincs.sign` signs.
+#     leanvectors                                   `<name>=<0 or 1>` each: a vector of formal/Tests/Spec.lean is
+#                                                   what sphincs.py makes.
+#
+# Bytes are in hexadecimal, `-` for none.  A list is joined by `,`, and `.` is the empty list.
+# A node is `tree:<P>:<layer>:<tree>` or `fors:<P>:<tree>:<leaf>:<c>`.
+# An answer that the reference has none for is `none`.
+#
+# Where sphincs.py has no function of its own (the search of a counter from any start, the search of a randomizer,
+# one layer of the signer), the lines of `wots_sign` and `sign` are repeated here, as they stand there.
+
+import os
+import re
+import sys
+
+# The interpreter runs isolated, so the directory of this file is not on the path.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import common  # noqa: E402
+import signer  # noqa: E402
+from common import scheme, sphincs, tohex, unhex  # noqa: E402
+
+N, K, A, V, W, T, LAYERS = sphincs.N, sphincs.K, sphincs.A, sphincs.V, sphincs.W, sphincs.T, sphincs.LAYERS
+
+
+def numbers(values):
+    return ",".join(str(value) for value in values) or "."
+
+
+def unnumbers(word):
+    return [] if word == "." else [int(value) for value in word.split(",")]
+
+
+def strings(values):
+    return ",".join(tohex(value) for value in values) or "."
+
+
+def unstrings(word):
+    return [] if word == "." else [unhex(value) for value in word.split(",")]
+
+
+def node_of(word):
+    kind, P, *rest = word.split(":")
+    P, rest = unhex(P), [int(value) for value in rest]
+    if kind == "tree":
+        return sphincs.tree_node(P, *rest)
+    return sphincs.fors_node(P, *rest)
+
+
+def counter(P, layer, tree, leaf, M, attempts, c):
+    """The least counter from `c` on whose digits sum to T, in `attempts` tries: the search of `wots_sign`."""
+    for _ in range(attempts):
+        if sum(sphincs.digits(P, layer, tree, leaf, M, sphincs.be32(c))) == T:
+            return c
+        c += 1
+    return None
+
+
+def counter_of_sum(P, layer, tree, leaf, M, total, attempts):
+    """The least counter whose digits sum to `total`, in `attempts` tries."""
+    for c in range(attempts):
+        if sum(sphincs.digits(P, layer, tree, leaf, M, sphincs.be32(c))) == total:
+            return c
+    return None
+
+
+def randomizer(P, root, b, m, attempts, R0):
+    """The first randomizer from `R0` on whose top leaf is kept, in `attempts` tries: the search of `sign`."""
+    for i in range(attempts):
+        R = ((R0 + i) % 2 ** (8 * N)).to_bytes(N, "big")
+        index, indices = sphincs.digest(R, P, root, m)
+        if sphincs.position(index, 2)[1] < 2**b:
+            return R, index, indices
+    return None
+
+
+class AnyLevel:
+    """A level of a kept subtree that nobody built: every index holds a node."""
+
+    def __getitem__(self, index):
+        return bytes(N)
+
+
+def signed_randomizer(P, prf, root, b, m):
+    """The randomizer of what `sphincs.sign` itself signs, for a key that keeps `2^b` top leaves.
+
+    The search is inside `sign`, so the key is made by hand: its kept subtree is not built, which the
+    search does not read."""
+    return sphincs.sign((bytes(32), P, prf, root, b, [AnyLevel()] * b, []), m)[:N]
+
+
+def sign_layer(sk, index, layer, M):
+    """One turn of the loop of `sign`: the signature of a layer, and what the layer above signs."""
+    S, P, prf, root, b, kept, surrogates = sk
+    tree, leaf = sphincs.position(index, layer)
+    sig = sphincs.wots_sign(P, S, layer, tree, leaf, M)
+    if layer < 2:
+        leaves = [sphincs.wots_pk(P, S, layer, tree, j) for j in range(2 ** LAYERS[layer])]
+        levels = sphincs.merkle(leaves, sphincs.tree_node(P, layer, tree))
+        path, M = [levels[z][(leaf >> z) ^ 1] for z in range(LAYERS[layer])], levels[-1][0]
+    else:
+        path, M = [kept[z][(leaf >> z) ^ 1] for z in range(b)] + surrogates, root
+    return sig + b"".join(path), M
+
+
+def key(S, b):
+    return signer.key(f"{S.hex()}:{b}:-")
+
+
+def lean_vectors():
+    """The standard key and signature of formal/Tests/Spec.lean, and the parts of them that it names, against
+    what sphincs.py makes of the same seed and message."""
+    text = open(os.path.join(common.ROOT, "formal", "Tests", "Spec.lean")).read()
+    pattern = r"^def (\w+) : Bytes := hex \(?((?:\s*\"[0-9a-f]*\"\s*(?:\+\+)?)+)\)?"
+    lean = {
+        match.group(1): bytes.fromhex("".join(re.findall(r'"([0-9a-f]*)"', match.group(2))))
+        for match in re.finditer(pattern, text, re.M)
+    }
+    seed, message = bytes(range(0x80, 0xA0)), bytes(range(0xA0, 0xA0 + sphincs.MSG_LEN))
+    pk, sk = sphincs.keygen(seed, sphincs.STANDARD)
+    _, P, prf, root, _, kept, _ = sk
+    sig = sphincs.sign(sk, message)
+    made = {"publicKey": pk, "signature": sig, "P": P, "prf": prf, "root": root, "keptRoot": kept[-1][0], "R": sig[:N]}
+    return "\t".join(f"{name}={int(lean.get(name) == value)}" for name, value in made.items())
+
+
+MODEL = [
+    "N", "ADRS", "RATE", "STEP", "NODE", "DERIVE", "WOTS_DERIVE", "FORS_TREE_DERIVE", "WOTS_PK", "RND", "DIGEST",
+    "KEYS", "ENCODING", "ROOTS", "LEAF", "FORS_SIGN", "FORS_VERIFY", "WOTS_VERIFY_STEPS", "LOWER_TREES", "SIZE",
+    "VERIFY", "VERIFY_CALLS", "CALLDATA", "TARGET_SUM",
+]  # fmt: skip
+
+
+def answer(words):
+    match words:
+        case ["be", width, x]:
+            return tohex(int(x).to_bytes(int(width), "big"))
+        case ["adrs", *fields]:
+            return tohex(sphincs.adrs(*[int(field) for field in fields]))
+        case ["th", P, address, x]:
+            return tohex(sphincs.th(unhex(P), unhex(address), unhex(x)))
+        case ["secrets", P, S, count, address]:
+            return strings(sphincs.secrets(unhex(P), unhex(S), int(count), unhex(address)))
+        case ["chunks", x, size]:
+            return strings(sphincs.chunks(unhex(x), int(size)))
+        case ["merkle", node, leaves]:
+            levels = sphincs.merkle(unstrings(leaves), node_of(node))
+            return ";".join(strings(level) for level in levels)
+        case ["climb", node, value, index, path]:
+            return tohex(sphincs.climb(unhex(value), int(index), unstrings(path), node_of(node)))
+        case ["chain", P, layer, tree, leaf, i, value, start, stop]:
+            return tohex(
+                sphincs.chain(unhex(P), int(layer), int(tree), int(leaf), int(i), unhex(value), int(start), int(stop))
+            )
+        case ["digits", P, layer, tree, leaf, M, c]:
+            return numbers(sphincs.digits(unhex(P), int(layer), int(tree), int(leaf), unhex(M), unhex(c)))
+        case ["wotssecrets", P, S, layer, tree, leaf]:
+            return strings(sphincs.wots_secrets(unhex(P), unhex(S), int(layer), int(tree), int(leaf)))
+        case ["wotspk", P, S, layer, tree, leaf]:
+            return tohex(sphincs.wots_pk(unhex(P), unhex(S), int(layer), int(tree), int(leaf)))
+        case ["counter", P, layer, tree, leaf, M, attempts, c]:
+            found = counter(unhex(P), int(layer), int(tree), int(leaf), unhex(M), int(attempts), int(c))
+            return "none" if found is None else str(found)
+        case ["counterofsum", P, layer, tree, leaf, M, total, attempts]:
+            found = counter_of_sum(unhex(P), int(layer), int(tree), int(leaf), unhex(M), int(total), int(attempts))
+            return "none" if found is None else str(found)
+        case ["wotssign", P, S, layer, tree, leaf, M]:
+            return tohex(sphincs.wots_sign(unhex(P), unhex(S), int(layer), int(tree), int(leaf), unhex(M)))
+        case ["wotspkfromsig", P, layer, tree, leaf, M, sig]:
+            pk = sphincs.wots_pk_from_sig(unhex(P), int(layer), int(tree), int(leaf), unhex(M), unhex(sig))
+            return "none" if pk is None else tohex(pk)
+        case ["forssign", P, S, tree, leaf, indices]:
+            pk, sig = sphincs.fors_sign(unhex(P), unhex(S), int(tree), int(leaf), unnumbers(indices))
+            return tohex(pk) + "\t" + tohex(sig)
+        case ["forspkfromsig", P, tree, leaf, indices, sig]:
+            return tohex(
+                sphincs.fors_pk_from_sig(unhex(P), int(tree), int(leaf), unnumbers(indices), unhex(sig))
+            )
+        case ["digest", R, P, root, m]:
+            index, indices = sphincs.digest(unhex(R), unhex(P), unhex(root), unhex(m))
+            return f"{index}\t{numbers(indices)}"
+        case ["position", index, layer]:
+            tree, leaf = sphincs.position(int(index), int(layer))
+            return f"{tree}\t{leaf}"
+        case ["keygen", S, b]:
+            pk, (_, _, prf, _, _, kept, surrogates) = key(unhex(S), int(b))
+            return "\t".join([tohex(pk), tohex(prf), ";".join(strings(level) for level in kept), strings(surrogates)])
+        case ["randomizer", P, root, b, m, attempts, R]:
+            found = randomizer(unhex(P), unhex(root), int(b), unhex(m), int(attempts), int(R))
+            if found is None:
+                return "none"
+            return f"{tohex(found[0])}\t{found[1]}\t{numbers(found[2])}"
+        case ["signedrandomizer", P, prf, root, b, m]:
+            return tohex(signed_randomizer(unhex(P), unhex(prf), unhex(root), int(b), unhex(m)))
+        case ["start", S, b, m]:
+            _, (_, P, prf, _, _, _, _) = key(unhex(S), int(b))
+            return str(int.from_bytes(sphincs.keccak256(prf + P + sphincs.FRAME + unhex(m))[:N], "big"))
+        case ["signlayer", S, b, index, layer, M]:
+            _, sk = key(unhex(S), int(b))
+            sig, root = sign_layer(sk, int(index), int(layer), unhex(M))
+            return tohex(sig) + "\t" + tohex(root)
+        case ["sign", S, b, m]:
+            _, sk = key(unhex(S), int(b))
+            return tohex(sphincs.sign(sk, unhex(m)))
+        case ["verify", pk, m, sig]:
+            return "true" if sphincs.verify(unhex(pk), unhex(m), unhex(sig)) else "false"
+        case ["model"]:
+            return "\t".join(f"{name}={getattr(scheme, name)}" for name in MODEL)
+        case ["leanvectors"]:
+            return lean_vectors()
+        case ["keygencost", b]:
+            return f"{scheme.keygen(int(b))}\t{scheme.keygen_calls(int(b))}"
+    return "error unknown command"
+
+
+if __name__ == "__main__":
+    common.serve(answer)
