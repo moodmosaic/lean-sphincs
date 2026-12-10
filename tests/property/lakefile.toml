@@ -38,3 +38,7 @@ root = "Property.Hash"
 [[lean_exe]]
 name = "spec-property"
 root = "Property.Spec"
+
+[[lean_exe]]
+name = "evm-property"
+root = "Property.Evm"
