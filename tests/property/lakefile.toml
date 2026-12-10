@@ -42,3 +42,7 @@ root = "Property.Spec"
 [[lean_exe]]
 name = "evm-property"
 root = "Property.Evm"
+
+[[lean_exe]]
+name = "gate-property"
+root = "Property.Gate"
