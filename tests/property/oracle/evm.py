@@ -3,15 +3,23 @@
 #     selector                         The selector of `verify`.
 #     call <calldata>                  Run the verifier: `<status> <output> <gas> <hash inputs>`.
 #                                      The status is ok, revert or halt; the inputs of KECCAK256 are joined by `,`.
+#     callvalue <calldata> <wei>       The same for a call that is not static and carries that value.
+#     codecall <calldata> <word>       `<status> <output> <gas> <hashes>` of a call whose encoding hash of the
+#                                      bottom layer gives that word.
 #     sign <key> <m>                   `<pk> <sig>`: a signature that the Python verifier accepts.
 #     rootbit <key> <m> <bit>          `<pk> <sig>`: signed as the key whose root differs in one bit, by that key.
 #     resign <key> <m> <sig> <layer> <total> <skip> <counter only>
 #                                      The signature with one layer signed again at another counter.
+#     resignfrom <key> <m> <sig> <layer> <start>
+#                                      The same at the first counter from `start` on whose digits sum to the target.
 #     verify <pk> <m> <sig>            `<true|false> <hash inputs>` of `sphincs.verify`.
 #     vector <i>, rejected <i>         A vector of evm/test/LeanSphincs.t.sol: `<label> <pk> <m> <sig> <gas>`.
 #     counts                           How many vectors of each kind there are.
 #     model <pk> <m> <sig>             The gas that evm/gas.json's model gives a signature whose sums are right.
 #     bound                            `<recomputed> <recorded>`: the most the model gives, and evm/gas.json's.
+#     gasjson                          `<figure>=<1|0>` for the other figures of evm/gas.json, 1 where it is the
+#                                      scheme's or the vectors'; and `refused=<gas>`, a call refused at the digit
+#                                      sum of the bottom layer.
 #     digitsum <word>                  `<lanes> <plain>`: evm/gen.py's sum of 36 digits in lanes, and one by one.
 #
 # Bytes are in hexadecimal, `-` for none.  A key is named as `signer.py` says.
@@ -68,9 +76,15 @@ def build(cls, values):
     return cls(**{field.name: values[field.name] for field in dataclasses.fields(cls)})
 
 
-def call(data):
-    """A static call of the verifier with `data`: status, output, gas used by its frame, hash inputs."""
+def call(data, value=0, code=None):
+    """A call of the verifier with `data`: status, output, gas used by its frame, hash inputs.
+
+    The call is static.  With `value` it is not, and carries that many wei.  With `code`, the encoding hash of the
+    bottom layer gives that word in the place of its own: the hash after the digest, the FORS trees and their
+    roots."""
     state = state_module.State()
+    if value:
+        state_module.set_account(state, Bytes20(CALLER), fork_types.Account(Uint(0), U256(value), b""))
     state_module.set_account(state, Bytes20(TARGET), fork_types.Account(Uint(1), U256(0), CODE))
     block_env = build(
         vm.BlockEnvironment,
@@ -112,13 +126,13 @@ def call(data):
             "target": Bytes20(TARGET),
             "current_target": Bytes20(TARGET),
             "gas": Uint(GAS),
-            "value": U256(0),
+            "value": U256(value),
             "data": data,
             "code_address": Bytes20(TARGET),
             "code": CODE,
             "depth": Uint(0),
-            "should_transfer_value": False,
-            "is_static": True,
+            "should_transfer_value": value > 0,
+            "is_static": value == 0,
             "accessed_addresses": {Bytes20(CALLER), Bytes20(TARGET)},
             "accessed_storage_keys": set(),
             "parent_evm": None,
@@ -129,6 +143,8 @@ def call(data):
 
     def logging(preimage):
         inputs.append(bytes(preimage))
+        if code is not None and len(inputs) == sphincs.K * (sphincs.A + 1) + 3:
+            return code
         return real(preimage)
 
     keccak_instruction.keccak256 = logging
@@ -195,8 +211,8 @@ def model(pk, m, sig):
     return fitted["base"] + sum(cost * count for cost, count in zip(fitted["digit_costs"], counts))
 
 
-def bound():
-    """The most the model gives: per layer, the best 36 digits of sum 340, found over every sum."""
+def bound(pick=max):
+    """The most the model gives, or the least: per layer, the best 36 digits of sum 340, found over every sum."""
     fitted = GAS_JSON["execution_gas_model"]
     cost = fitted["digit_costs"]
     best = {0: 0}
@@ -206,10 +222,44 @@ def bound():
             for digit in range(sphincs.W):
                 if total + digit <= sphincs.T:
                     candidate = value + cost[digit]
-                    if candidate > following.get(total + digit, -(10**18)):
-                        following[total + digit] = candidate
+                    following[total + digit] = pick(candidate, following.get(total + digit, candidate))
         best = following
     return fitted["base"] + 3 * best[sphincs.T]
+
+
+def gas_figures():
+    """The figures of evm/gas.json that are not a gas of the verifier, and the order of those that are.
+
+    The parameters and the sizes are those of sphincs.py and of scripts/scheme.py.  The zero bytes are counted
+    again in the call data of each accepted vector.  The sample of 1,000 signatures lies within what the model
+    gives, and a call refused at a digit sum costs more at each layer, and no more than the bound."""
+    calls = [
+        SELECTOR
+        + pk[:N].ljust(32, b"\0")
+        + pk[N:].ljust(32, b"\0")
+        + m[:32]
+        + m[32:].ljust(32, b"\0")
+        + (0xA0).to_bytes(32, "big")
+        + len(sig).to_bytes(32, "big")
+        + sig
+        + bytes(-len(sig) % 32)
+        for _, pk, m, sig, _ in ACCEPTED
+    ]
+    sample = GAS_JSON["execution_gas_sample"]
+    refused = GAS_JSON["execution_gas_of_invalid_digit_sums"]["of_each_layer"]
+    figures = {
+        "n, layers, fors, wots": [GAS_JSON[name] for name in ("n", "layers", "fors", "wots")]
+        == [N, list(sphincs.LAYERS[::-1]), [sphincs.K, sphincs.A], [sphincs.V, sphincs.W, sphincs.T]],
+        "signature_bytes": GAS_JSON["signature_bytes"] == sphincs.SIG == common.scheme.SIZE,
+        "calldata_bytes": {len(data) for data in calls} == {GAS_JSON["calldata_bytes"]} == {common.scheme.CALLDATA},
+        "hash_calls": GAS_JSON["hash_calls"] == common.scheme.VERIFY_CALLS,
+        "calldata_zero_bytes_of_each_vector": GAS_JSON["calldata_zero_bytes_of_each_vector"]
+        == [data.count(0) for data in calls],
+        "execution_gas_sample": bound(min) <= sample["least"] <= sample["mean"] <= sample["largest"] <= bound(),
+        "execution_gas_of_invalid_digit_sums": len(refused) == 3
+        and refused[0] < refused[1] < refused[2] <= GAS_JSON["execution_gas"],
+    }
+    return "\t".join([f"{name}={int(ok)}" for name, ok in figures.items()] + [f"refused={refused[0]}"])
 
 
 def digit_sum(word):
@@ -230,6 +280,14 @@ def answer(words):
         case ["call", data]:
             status, output, gas, inputs = call(unhex(data))
             return "\t".join([status, tohex(output), str(gas), join(inputs)])
+        case ["callvalue", data, value]:
+            status, output, gas, inputs = call(unhex(data), value=int(value))
+            return "\t".join([status, tohex(output), str(gas), join(inputs)])
+        case ["codecall", data, word]:
+            status, output, gas, inputs = call(unhex(data), code=unhex(word))
+            return "\t".join([status, tohex(output), str(gas), str(len(inputs))])
+        case ["gasjson"]:
+            return gas_figures()
         case ["sign", name, m]:
             pk, _ = signer.key(name)
             sig = signer.sign(name, unhex(m))
@@ -243,6 +301,8 @@ def answer(words):
             return tohex(
                 signer.resign(name, unhex(m), unhex(sig), int(layer), int(total), int(skip), counter_only == "1")
             )
+        case ["resignfrom", name, m, sig, layer, start]:
+            return tohex(signer.resign(name, unhex(m), unhex(sig), int(layer), sphincs.T, 0, False, int(start)))
         case ["verify", pk, m, sig]:
             ok, inputs = common.logged(lambda: sphincs.verify(unhex(pk), unhex(m), unhex(sig)))
             return ("true" if ok else "false") + "\t" + join(inputs)
