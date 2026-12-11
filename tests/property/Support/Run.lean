@@ -61,6 +61,16 @@ def loggingF : QueryImpl RandomPermutationOracles (StateM Calls)
     modify fun calls => { calls with other := calls.other + 1 }
     pure y
 
+/-- The oracles answered up to the first call of the permutation, where the run ends with that call. -/
+def firstCallF : QueryImpl RandomPermutationOracles (Except (KeccakState × KeccakState))
+  | .inl n => pure (0 : Fin (n + 1))
+  | .inr (.forward x) => throw (x, Keccak.keccakF1600 x)
+  | .inr (.inverse y) => pure y
+
+/-- A run up to its first call of the permutation: the input and the output of that call, or the answer of a run
+that makes none.  What follows the call is not run, so the first hash of a computation of hours is read at once. -/
+def runToFirstCall {α : Type} (x : Perm α) : Except (KeccakState × KeccakState) α := simulateQ firstCallF x
+
 /-- A run and the number of its calls of the permutation. -/
 def runCounted {α : Type} (x : Perm α) : α × Calls := (simulateQ countingF x).run {}
 
