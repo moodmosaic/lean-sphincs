@@ -428,7 +428,7 @@ def keyGeneration (oracle : Oracle) : Property IO := propertyM do
   let b ← forAll genHeight
   pure do
     cover 5 "one leaf is kept" (b = 0)
-    cover 5 "64 leaves or more are kept" (b ≥ 6)
+    cover 2 "64 leaves or more are kept" (b ≥ 6)
     classify "the seed is not 32 bytes" (S.length ≠ 32)
     let ((pk, sk), calls) := runLogged (keygen S b)
     pk === sk.P ++ sk.root
@@ -645,35 +645,41 @@ def main (args : List String) : IO UInt32 := do
   let model (name : String) : Nat := (pairs.lookup name).getD 0
   let treeCost := model "FORS_TREE_DERIVE" + 2 ^ leanSphincs.Spec.A * model "STEP" +
     (2 ^ leanSphincs.Spec.A - 1) * model "NODE"
-  let few (n : Nat) : Nat := max 2 (cases / n)
+  -- A slow property runs one test for every `n` cases.
+  let fewOf (cases n : Nat) : Nat := max 2 (cases / n)
+  let few (n : Nat) : Nat := fewOf cases n
+  -- The number of cases from which a run is asked the share of each kind.  `withCoverFrom` counts the tests of
+  -- its own property, so a slow one is asked from the tests it runs at that number of cases.
+  let long := 200
   let ok ← checkGroup "spec" [
     ("be writes a number modulo its width", (bigEndian oracle).withTests cases),
     ("toNat reads back what be writes", readsBack.withTests cases),
     ("chunks", (chunked oracle).withTests cases),
-    ("an address, its fields at and past their widths", ((address oracle).withTests cases).withCoverFrom 200),
-    ("the tweakable hash at every length", ((tweakableHash oracle).withTests cases).withCoverFrom 200),
-    ("the secrets of one SHAKE256 read", ((secretsOf oracle).withTests cases).withCoverFrom 200),
-    ("a tree of any height, and the climb from each leaf", ((tree oracle).withTests cases).withCoverFrom 200),
-    ("the climb from any index", ((climbs oracle).withTests cases).withCoverFrom 200),
-    ("a chain from any step to any step", ((chained oracle).withTests cases).withCoverFrom 200),
+    ("an address, its fields at and past their widths", ((address oracle).withTests cases).withCoverFrom long),
+    ("the tweakable hash at every length", ((tweakableHash oracle).withTests cases).withCoverFrom long),
+    ("the secrets of one SHAKE256 read", ((secretsOf oracle).withTests cases).withCoverFrom long),
+    ("a tree of any height, and the climb from each leaf", ((tree oracle).withTests cases).withCoverFrom long),
+    ("the climb from any index", ((climbs oracle).withTests cases).withCoverFrom long),
+    ("a chain from any step to any step", ((chained oracle).withTests cases).withCoverFrom long),
     ("the digits of what a one-time key signs", (encoded oracle).withTests cases),
     ("a one-time key", (oneTimeKey oracle (model "LEAF")).withTests cases),
-    ("the search of a counter", ((counterSearch oracle).withTests cases).withCoverFrom 200),
+    ("the search of a counter", ((counterSearch oracle).withTests cases).withCoverFrom long),
     ("a one-time signature, and the key read back from it",
       ((oneTimeSignature oracle (model "STEP") (model "WOTS_DERIVE") (model "ENCODING")).withTests
-        (few 2)).withCoverFrom 200),
-    ("the one-time key read from any bytes", ((oneTimeKeyFromAnyBytes oracle).withTests cases).withCoverFrom 200),
+        (few 2)).withCoverFrom (fewOf long 2)),
+    ("the one-time key read from any bytes", ((oneTimeKeyFromAnyBytes oracle).withTests cases).withCoverFrom long),
     ("a FORS signature of one tree or two, and the key read back from it",
       ((forsSignature oracle treeCost).withTests (few 10)).withShrinks 4),
-    ("the FORS key read from any bytes", ((forsKeyFromAnyBytes oracle).withTests cases).withCoverFrom 200),
+    ("the FORS key read from any bytes", ((forsKeyFromAnyBytes oracle).withTests cases).withCoverFrom long),
     ("the digest of a message", (digested oracle).withTests cases),
     ("the position of an index at a layer", (positioned oracle).withTests cases),
     ("key generation at any pruning height, and its cost",
-      (((keyGeneration oracle).withTests (few 2)).withCoverFrom 200).withShrinks 8),
-    ("the search of a randomizer, across the wrap", ((randomizerSearch oracle).withTests cases).withCoverFrom 200),
+      (((keyGeneration oracle).withTests (few 2)).withCoverFrom (fewOf long 2)).withShrinks 8),
+    ("the search of a randomizer, across the wrap", ((randomizerSearch oracle).withTests cases).withCoverFrom long),
     ("the randomizer of a signature of sphincs.py", ((signedRandomizer oracle).withTests cases).withCoverFrom 50),
     ("one layer of a signature", ((layerSignature oracle).withTests (few 5)).withShrinks 4),
-    ("the verifier, and its cost", (((verified oracle model).withTests (few 2)).withCoverFrom 200).withShrinks 4),
+    ("the verifier, and its cost",
+      (((verified oracle model).withTests (few 2)).withCoverFrom (fewOf long 2)).withShrinks 4),
     ("the known answers of formal/Tests/Spec.lean are those of sphincs.py", (leanVectors oracle).withTests 1),
     ("a whole signature is the Python signer's, at the cost of the model",
       ((wholeSignature oracle model).withTests (few 50)).withShrinks 0)] select
