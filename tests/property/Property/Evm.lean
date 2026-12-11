@@ -162,7 +162,8 @@ def lastCounterBit (oracle : Oracle) (selector : List UInt8) (key : Key) (m : Li
   result.output === word 0
   pure result
 
-/-- Finding: a refused call can use more gas than the bound that `evm/gas.json` and the README record. -/
+/-- A call refused at the counter of its top layer uses no more gas than the bound that `evm/gas.json` and the
+README record.  At `1758c48` it used more: finding 1 of findings/evm.md, fixed upstream by pull request #67. -/
 def refusedWithinGasBound (oracle : Oracle) (selector : List UInt8) (bound : Nat) : Property IO := propertyM do
   let key ← forAll genKey
   let m ← forAllWith hex genMessage
@@ -172,7 +173,7 @@ def refusedWithinGasBound (oracle : Oracle) (selector : List UInt8) (bound : Nat
     ensure (result.gas + callOverhead ≤ bound)
       s!"the call uses {result.gas + callOverhead} gas, and the bound is {bound}"
 
-/-- Finding: a refused call can run more hashes than the 812 of a verification. -/
+/-- Such a call runs no more hashes than the 812 of a verification.  At `1758c48` it ran more: the same finding. -/
 def refusedWithinHashCount (oracle : Oracle) (selector : List UInt8) : Property IO := propertyM do
   let key ← forAll genKey
   let m ← forAllWith hex genMessage
@@ -283,10 +284,10 @@ def main (args : List String) : IO UInt32 := do
       (((answersAsSpec oracle selector (some bound)).withTests cases).withCoverFrom 300).withShrinks slow),
     ("a root one bit from the key's is refused",
       (((rootCompared oracle selector).withTests cases).withCoverFrom 300).withShrinks slow),
+    -- These two failed at `1758c48`: finding 1 of findings/evm.md.
+    ("a refused call uses no more gas than the recorded bound",
+      ((refusedWithinGasBound oracle selector bound).withTests cases).withShrinks slow),
+    ("a refused call runs no more hashes than a verification",
+      ((refusedWithinHashCount oracle selector).withTests cases).withShrinks slow),
     game] select
-  -- Each of these fails, and the group passes while it does: findings/evm.md.
-  let found ← checkGroup "evm, findings" [
-    ("a refused call uses no more gas than the recorded bound", refusedWithinGasBound oracle selector bound),
-    ("a refused call runs no more hashes than a verification", refusedWithinHashCount oracle selector)]
-    select (mustFail := true)
-  pure (if ok && found then 0 else 1)
+  pure (if ok then 0 else 1)
