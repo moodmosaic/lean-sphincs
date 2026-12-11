@@ -84,14 +84,15 @@ def shake256 (oracle : Oracle) : Property IO := propertyM do
     calls.count === data.length / 136 + 1 + (length - 1) / 136
     calls.other === 0
 
-/-- The three reads of the scheme: the key derivation, a one-time key and a FORS tree. -/
+/-- The four reads of the scheme: the key derivation, the surrogates of a standard key, a one-time key and a
+FORS tree.  Each case makes all four, since the last takes seconds and a run has few cases. -/
 def shakeReads (oracle : Oracle) : Property IO := propertyM do
   let data ← forAllWith hex (genBytesN 72)
-  let length ← forAll (Gen.element [50, 648, 18432])
   pure do
-    collect length
-    let want ← oracle.askBytes ["shake", hex data, toString length]
-    run (Spec.shake256 data length) === want
+    for length in [50, 144, 648, 18432] do
+      annotate s!"a read of {length} bytes"
+      let want ← oracle.askBytes ["shake", hex data, toString length]
+      run (Spec.shake256 data length) === want
 
 /-- A state: any lanes, lanes at the edges of 64 bits, or one bit set. -/
 def genState : Gen (List UInt64) :=
@@ -204,7 +205,7 @@ def main (args : List String) : IO UInt32 := do
   let ok ← checkGroup "hash" [
     ("Keccak-256 at every length", ((keccak256 oracle).withTests cases).withCoverFrom long),
     ("SHAKE256 at every pair of lengths", ((shake256 oracle).withTests cases).withCoverFrom long),
-    ("SHAKE256 at the three reads of the scheme", (shakeReads oracle).withTests (max 3 (cases / 20))),
+    ("SHAKE256 at the four reads of the scheme", (shakeReads oracle).withTests (max 2 (cases / 50))),
     ("Keccak-f[1600] on any state", (keccakF oracle).withTests cases),
     ("the round constants, rotations and lane permutation of FIPS 202", (tables oracle).withTests 1),
     ("the sponge at any padding byte", ((absorbAnyPadding oracle).withTests cases).withCoverFrom long),
