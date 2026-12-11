@@ -67,10 +67,12 @@ Each row of `spec-property` is one function of the specification, on generated a
 
       # In sign of evm/sphincs.py.  The second number was 0.
       R0, i = int.from_bytes(o[:N], "big"), 1
-      $ python3 scripts/check.py
-      ok: the generated files are current, evm/gas.json measures this verifier, formal/ is the tree built last
+      $ python3 scripts/check.py --write    # Nothing is written: no generated file changes.
       $ (cd evm && forge test)
-      35 tests passed, 0 failed
+      36 tests passed, 0 failed
+
+  `scripts/check.py` says with the change what it says without it.
+  At `28e21de` that was `ok`; at `2996a48` it is that `formal/BUILT` is stale, as on `main`.
 
 - For automated users every top leaf is kept, so `R0` is always the randomizer: that signer would differ from the specification's on every signature. No vector is of that profile.
 - Here: `the randomizer of a signature of sphincs.py` fails on the first case.
@@ -96,11 +98,11 @@ Each fault was put in alone, the checks run, and the fault taken out.
 | | Fault | Upstream | `spec-property` |
 | --- | --- | --- | --- |
 | P1 | the signer takes the second counter whose digits sum to the target | caught: an assertion of `evm/gen.py` | fails: a one-time signature; one layer of a signature; a whole signature |
-| P2 | the secrets of a FORS tree are read at the address of tree `c`, not of its first leaf | stale vectors; written again, 35 tests pass | fails: a FORS signature; a whole signature |
-| P3 | the secrets do not depend on the seed | stale vectors; written again, 35 tests pass | fails: the secrets of one read, and six more |
-| P4 | the first randomizer does not depend on the secret `prf` | stale vectors; written again, 35 tests pass | fails: a whole signature |
-| P5 | the surrogates are read at the address of the keys | stale vectors; written again, 35 tests pass | fails: key generation; one layer of a signature; a whole signature |
-| P6 | the profile does not enter the key derivation | stale vectors; written again, 35 tests pass | fails: key generation; one layer of a signature; a whole signature |
+| P2 | the secrets of a FORS tree are read at the address of tree `c`, not of its first leaf | stale vectors; written again, 36 tests pass | fails: a FORS signature; a whole signature |
+| P3 | the secrets do not depend on the seed | stale vectors; written again, 36 tests pass | fails: the secrets of one read, and six more |
+| P4 | the first randomizer does not depend on the secret `prf` | stale vectors; written again, 36 tests pass | fails: a whole signature |
+| P5 | the surrogates are read at the address of the keys | stale vectors; written again, 36 tests pass | fails: key generation; one layer of a signature; a whole signature |
+| P6 | the profile does not enter the key derivation | stale vectors; written again, 36 tests pass | fails: key generation; one layer of a signature; a whole signature |
 | P7 | the search of a randomizer starts one after the first | passes, nothing is stale | fails: the randomizer of a signature of `sphincs.py` (finding 1) |
 
 - For P2 to P6 `scripts/check.py` says that `evm/test/LeanSphincs.t.sol` is stale and to run `scripts/check.py --write`; after that and `evm/gen.py --measure` nothing fails. It says that the signer changed, not that it left the specification.
