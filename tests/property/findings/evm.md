@@ -17,16 +17,24 @@ The gas that Foundry measures is that of the frame plus 136, the call from its t
 | --- | --- | --- | --- |
 | the vectors of the Foundry test, and their gas | the 10 accepted and 26 refused vectors of `evm/test/LeanSphincs.t.sol`, `Spec.verify`, `evm/gas.json` | 36 | pass |
 | the worst case of the gas model is the recorded bound | `execution_gas_model` of `evm/gas.json`, maximised again over the digits | 1 | pass |
+| the other figures of `evm/gas.json` are those of the scheme and of the vectors | `evm/sphincs.py`, `scripts/scheme.py`, the call data of the 10 accepted vectors | 1 | pass |
 | the digit sum in lanes | the sum digit by digit | 3,000 | pass |
+| the digit sum of the verifier, on a code in the place of a hash | the sum digit by digit; `execution_gas_of_invalid_digit_sums` of `evm/gas.json` | 300 | pass |
+| a selector one bit away, and a call with value, revert | a revert | 300 | pass |
 | the verifier answers as the specification, hash by hash | `Spec.verify` over Keccak-f[1600], `sphincs.verify`, the ABI decoder of Solidity, the gas model and the bound | 300 | pass |
+| bytes that must be zero, set in more than one place, are refused | `Spec.verify` on the signature as signed, the bound | 75 | pass |
+| a signature at a counter of `2^16` or more is accepted | `Spec.verify`, `sphincs.verify`, the gas model | 75 | pass |
+| a signature at an offset of 256 or more is accepted | `Spec.verify`, the bound | 75 | pass |
 | a root one bit from the key's is refused | `Spec.verify`, `sphincs.verify` | 300 | pass |
 | a refused call uses no more gas than the recorded bound | `execution_gas` of `evm/gas.json` | 300 | pass; failed at `1758c48`: finding 1 |
 | a refused call runs no more hashes than a verification | 812 | 300 | pass; failed at `1758c48`: finding 1 |
 | what the keys have signed is what the three verifiers take | a model of the signatures made (`Property/Evm/Game.lean`) | 1 script, 100 random sequences | pass |
 
-The fifth signs for the key whose root differs in one bit, so that the signature reaches the root of the key and only the comparison of the roots refuses it.
+"The fourth property" below is `the verifier answers as the specification, hash by hash`.
 
-The sixth and the seventh flip one bit of the counter of the top layer of a signature. On the verifier of `1758c48` each failed on its first or second case, and they were kept in a group of findings that must fail. Upstream fixed the finding; they pass, and are in the group with the rest.
+`a root one bit from the key's is refused` signs for the key whose root differs in one bit, so that the signature reaches the root of the key and only the comparison of the roots refuses it.
+
+The two on a refused call flip one bit of the counter of the top layer of a signature. On the verifier of `1758c48` each failed on its first or second case, and they were kept in a group of findings that must fail. Upstream fixed the finding; they pass, and are in the group with the rest.
 
 The fourth property draws a key, a message, a change and an encoding:
 
@@ -35,6 +43,15 @@ The fourth property draws a key, a message, a change and an encoding:
 - the encoding of `abi.encodeCall`, and ten others: a dirty byte after `P`, the root or `m`; bytes between the head and the signature; bytes after it; less padding; a padding byte set; another length word; another offset word; call data cut short; an offset into the head; another selector.
 
 Half the cases pair a signature that would be accepted with one of the ten: an encoding shows on such a signature, and a change on call data that the decoder reads as written.
+
+Six properties make the calls that it does not:
+
+- It sets one byte that must be zero, in one field. `bytes that must be zero, set in more than one place` sets up to four after `P`, after the root or after `m`, one after each, or the same bytes after `P` and after `m`: the verifier shifts those two words to their first such byte and takes the `or`, and the same bytes would cancel in an exclusive or.
+- It signs a layer again at the second or third counter, which is a few hundred. `a signature at a counter of 2^16 or more` signs it at the first counter from a start up to `2^32 - 2^13`: no signer returns such a counter, and the verifier must take it, at the gas of the model.
+- It puts at most 80 bytes between the head and the signature. `a signature at an offset of 256 or more` puts 96 to 2,079 there, so the offset word has a second byte, with the padding after the signature or without.
+- It draws whole selectors and calls statically. `a selector one bit away, and a call with value` flips each bit of the selector of a valid call, and sends 1 wei or more with it.
+- No signature has a digit sum far from the target, and `the digit sum in lanes` runs the Python twin of the Yul that `evm/gen.py` writes. For `the digit sum of the verifier` the oracle answers the encoding hash of the bottom layer with a code of its choice: one whose digits sum to the target goes on to the chains, and any other is refused there, after 179 hashes, at the 23,759 gas that `evm/gas.json` records. The codes sum to 84 and 212, which are the target less 256 and less 128, to 339 and 341, to 0 and to 540.
+- `the other figures of evm/gas.json` reads what no other property does: the parameters and the sizes against `evm/sphincs.py` and `scripts/scheme.py`, the zero bytes of each vector counted again, the sample of 1,000 signatures within what the model gives, and the three refused calls in order under the bound.
 
 The scenario (`Property/Evm/Game.lean`) keeps a state: the signatures that keys have made, and for each one-time key the signatures it made.
 A one-time key can sign the same value at more than one counter, and each of those fits any signature that passes through its place.
@@ -46,6 +63,7 @@ A one-time key can sign the same value at more than one counter, and each of tho
 
 On 300 cases the verifier answered as the specification on every call, and reverted exactly when the decoder of Solidity does.
 On every call with no byte set that must be zero, the inputs of its KECCAK256 instructions were the inputs of the specification's Keccak-256, in the same order, and no other: 179, 386 or 593 on a signature refused at a digit sum, 812 on one that reaches the root.
+With such bytes set in more than one place the generated verifier refused, and its hash inputs were still those of the specification on the signature as signed: `evm/gen.py` says that none of those bytes enters a hash.
 No call, in any encoding, used more gas than the bound of `evm/gas.json`. On every call whose three digit sums are the target, accepted or refused at the root, the gas was `base + Σ digit_costs` to the unit.
 
 ## Findings
@@ -190,6 +208,24 @@ The verifier is the same at `2996a48`, where the Foundry test has one vector mor
 - At `1758c48`, a first run at 100 cases, before the generator paired a signature with an odd encoding, missed V2: a byte that must be zero shows only on a signature that would be accepted, and the two were drawn apart, together in one case of a hundred.
 - In that run V7 was caught by the upstream vector alone. The property on the root was added for it.
 - The scenario caught V4 and V8 here, and V8 alone in the run at `1758c48`: its sequences are random. It calls in the canonical encoding and makes no signature off its digit sum.
+- `a signature at a counter of 2^16 or more is accepted`, added since, fails on its first case on V8 and on V12: neither is left to the draw of a bit.
+
+Seven more, each on a call that the properties above did not make. They were put in the verifier at `2996a48`; the last column is the property that fails, which it did within five cases.
+
+| | Fault | `forge test` | `evm-property`, 100 cases |
+| --- | --- | --- | --- |
+| V13 | the bytes that must be zero are checked by the exclusive or of the two words, not their `or` | 36 pass | bytes that must be zero, set in more than one place, are refused |
+| V14 | a counter of the top layer with one of its two high bytes set is refused | 36 pass | a signature at a counter of `2^16` or more is accepted |
+| V15 | an offset word above 255 reverts | 36 pass | a signature at an offset of 256 or more is accepted |
+| V16 | the addresses keep the bytes after `P`: `tail` is `shl(64, P)` | 36 pass | bytes that must be zero, set in more than one place, are refused |
+| V17 | a call with value is taken: `verify` is `payable` | 36 pass | a selector one bit away, and a call with value, revert |
+| V18 | the digit sum is kept in one byte and compared with 84 | 36 pass | the digit sum of the verifier, on a code in the place of a hash |
+| V19 | the lowest bit of the selector is not compared: five bytes of the bytecode | not run | a selector one bit away, and a call with value, revert |
+
+- V13 takes a key and a message whose bytes that must be zero are the same after `P` and after `m`. The Foundry test sets those bytes in every subset of the three fields, never the same in two. Made in `evm/gen.py` and generated again, it passes `scripts/check.py` and the 36 tests, at a bound of 82,949.
+- V16 changes no answer: the bytes are refused at the end. It shows in the hash inputs alone: with a byte set after `P` it stops at a digit sum of its own, after 179 hashes, where the generated verifier runs the 812 of the specification and then refuses. It is held to that only as the generated verifier; in another bytecode it passes, as the Geas verifier does.
+- V18 takes a code whose digits sum to 84, which is 340 less 256. The sum of 36 digits is 270 on average, and 84 is nearly seven standard deviations below: no search of `2^32` counters is likely to find one, so no signature shows it.
+- V14 and V15 are clauses written to refuse, and V17 and V19 change the dispatcher that the compiler writes: none is a slip of `evm/gen.py`. They are the calls that nothing tested.
 
 ## The Geas verifier of pull request #26
 
@@ -201,8 +237,10 @@ The verifier is the same at `2996a48`, where the Foundry test has one vector mor
 - It has two paths: the offset `0xa0` is read in place, and any other offset is decoded by a `staticcall` to itself. Both gave the same answers.
 - It is not held to `evm/gas.json`, which measures the generated verifier.
 - Its own test, `evm/test/LeanSphincsGeas.t.sol`, calls it at the offset `0xc0` and compares it with the generated verifier.
+- It takes a counter of `2^16` or more and an offset of 256 or more, reverts at a selector one bit away and at a call with value, and stops at a digit sum that is not the target, a sum of 84 included.
+- It refuses bytes that must be zero wherever they are set, and it hashes them: its `tail` is `shl(64, P)`, and the check comes at the end. Only the refusal is asked of another bytecode.
 
-No finding. It was run again on 2026-12-11 with the driver as it is now.
+No finding. It was run again on 2026-12-11 with the driver as it is now, the six properties above included.
 
 ## Checked once, by hand
 
