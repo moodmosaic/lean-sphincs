@@ -18,7 +18,10 @@ same name in `sphincs.py`, which runs on the hashes of `hashlib` and pycryptodom
 * the FORS signature, with one tree or a few;
 * key generation, at any pruning height that is cheap enough to run;
 * the two searches of the signer, from any start;
-* one layer of a signature, and a whole signature.
+* one layer of a signature, and a whole signature;
+* at the two profiles, what runs without a key: the first read of key generation, and the search and the top path
+  of `sphincs.sign`;
+* messages, keys and signatures of other lengths, which both refuse.
 
 The calls of the permutation are counted and held to `scripts/scheme.py`, the cost model.
 

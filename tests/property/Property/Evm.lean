@@ -10,7 +10,10 @@ Here the compiled verifier runs in the Python execution specs (`oracle/evm.py`),
 
 * signatures of keys that reach every top leaf, at the least counter and at others;
 * signatures changed in one field, signed at a digit sum next to the target, or made for another root;
-* call data in the encoding of `abi.encodeCall`, and in others that the ABI decodes to the same arguments.
+* call data in the encoding of `abi.encodeCall`, and in others that the ABI decodes to the same arguments;
+* calls that no signer and no encoder makes: bytes that must be zero set in more than one place, a counter of
+  `2^16` or more, an offset of 256 or more, a selector one bit away, a call with value, and a code in the place of
+  a hash.
 
 The inputs of every KECCAK256 that the verifier runs are compared with the Keccak-256 inputs of `Spec.verify`,
 so a byte that the verifier hashes and the specification does not is seen even when both refuse.

@@ -24,8 +24,9 @@ The commands by hand below print `ok` on a tree whose record is current, as `28e
 | a bit of the build's configuration changes the record | one bit of `formal/lakefile.toml`, `formal/lean-toolchain` or `formal/lake-manifest.json` | 100 | **fails: finding 1** |
 | a line moved from a source to the next changes the record | the last line of a source, moved to the start of the source after it in the order of the record | 100 | **fails: finding 2** |
 | a source renamed changes the record | `X.lean` renamed to `X.lean.lean` | 100 | **fails: finding 2** |
+| an empty source added changes the record | an empty `XAdded.lean` next to `X.lean` | 100 | **fails: finding 2** |
 
-The three that fail are in the group `gate, findings`, which passes while they fail.
+The four that fail are in the group `gate, findings`, which passes while they fail.
 
 ## Findings
 
@@ -59,8 +60,8 @@ The three that fail are in the group `gate, findings`, which passes while they f
 - The paths are sorted and then dropped, and nothing separates one file from the next.
 - Counterexamples, shrunk:
   - the last line of `formal/AxiomsCheck.lean` moved to the start of `formal/Model/Correctness.lean`: the record is the same;
-  - `formal/AxiomsCheck.lean` renamed to `formal/AxiomsCheck.lean.lean`: the record is the same, and the library `Checks` has lost a root.
-- An empty `formal/Empty.lean` added leaves the record the same too (by hand; no property).
+  - `formal/AxiomsCheck.lean` renamed to `formal/AxiomsCheck.lean.lean`: the record is the same, and the library `Checks` has lost a root;
+  - an empty `formal/AxiomsCheckAdded.lean` added: the record is the same.
 - Two trees that differ in where a declaration is, or in what a file is called, have one record.
 - A fix: hash, for each file, its path, its length and its bytes.
 
