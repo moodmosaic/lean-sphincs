@@ -7,7 +7,7 @@ Drivers `Property/Spec.lean` and `Property/Hash.lean`; oracles `oracle/spec.py`,
     lake exe spec-property 200
 
 `formal/Scheme/Spec.lean` at `28e21de` is run over Keccak-f[1600]; `evm/sphincs.py` is run on the hashes of hashlib and pycryptodome.
-`README.md` of this directory lists the properties.
+The tests of `formal/` run the specification's verifier on signatures that the Python made, and parts of its key generation on one key; they do not run its signer.
 
 ## What was tested
 
@@ -22,6 +22,39 @@ Drivers `Property/Spec.lean` and `Property/Hash.lean`; oracles `oracle/spec.py`,
 - The standard key and signature of `formal/Tests/Spec.lean`, and the parts of them it names, are what `sphincs.py` makes today.
 
 No disagreement was found between the specification and the Python.
+
+`hash-property` covers Keccak-256 and SHAKE256 at every length of message and of output, the lengths around a block drawn often; Keccak-f[1600] on any state; every round constant, rotation and lane index against the formulas of FIPS 202; the padding at any first byte below `0x80`; the calls of the permutation of each hash.
+
+Each row of `spec-property` is one function of the specification, on generated arguments, against the function of the same name in `sphincs.py`:
+
+| Property | Functions | Arguments beyond the scheme's own |
+| --- | --- | --- |
+| be, toNat, chunks | `be`, `toNat`, `chunks` | a number past its width |
+| an address | `adrs` | each field past its width |
+| the tweakable hash | `th` | any lengths, the ends of a block |
+| the secrets of one read | `secrets` | any count, none |
+| a tree, and the climb from each leaf | `merkle`, `climb`, `treeNode`, `forsNode` | heights 0 to 6 |
+| the climb from any index | `climb` | an index past the tree |
+| a chain | `chain` | any two steps |
+| the digits | `digits` | any lengths |
+| a one-time key | `wotsSecrets`, `wotsPk` | any address |
+| the search of a counter | `wotsCounter` | any start, any number of attempts |
+| a one-time signature | `wotsSign`, `wotsPkFromSig` | a bit flipped, a signature cut short |
+| the one-time key from any bytes | `wotsPkFromSig` | a counter ground to 339, 340 or 341, fewer chain values |
+| a FORS signature | `forsSign`, `forsPkFromSig` | one tree or two |
+| the FORS key from any bytes | `forsPkFromSig` | any number of indices and of openings |
+| the digest, the position | `digest`, `position` | any lengths |
+| key generation | `keygen` | pruning heights 0 to 7, any seed |
+| the search of a randomizer | `randomizer` | any start, across the wrap at `2^144` |
+| the randomizer of a signature | the first lines of `sign` | a key that keeps `2^13` to `2^18` top leaves |
+| one layer of a signature | `signLayer`, `verifyLayer` | |
+| the verifier | `verify` | parts of other lengths, any bytes |
+| a whole signature | `keygen`, `sign`, `verify` | pruning heights 2 to 5 |
+| the known answers of `formal/Tests/Spec.lean` | | the standard key and signature, made again by `sphincs.py` |
+
+- The calls of the permutation are counted in each, and held to `scripts/scheme.py`: `STEP`, `LEAF`, `FORS_SIGN`, `LOWER_TREES`, `keygen(b)`, `keygen_calls(b)`, `VERIFY`, `VERIFY_CALLS`.
+- A whole signature of the specification takes about 80 seconds, nearly all of it the sixteen SHAKE256 reads of 18,432 bytes at 5 seconds each, so a run makes few: two at 100 cases.
+- Key generation at the two profiles is not run: at `b = 10` it would take 40 seconds, at `b = 18` nearly three hours. Its cost at any height is the model's at heights 0 to 7, which is the same formula.
 
 ## Findings
 
