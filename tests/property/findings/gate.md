@@ -63,6 +63,10 @@ The three that fail are in the group `gate, findings`, which passes while they f
 Both are low in severity: `lake build` is the check, and the record only says that it ran.
 The record is the only such statement in the repository, though, and `README.md` lists `scripts/check.py` among the three steps of "Verify".
 
+## Checked once, by hand
+
+`python3 formal/scripts/certificates.py regen` writes every certificate file again byte for byte, as `formal/README.md` says (16 jobs, 1 min 19 s).
+
 ## What was not found upstream
 
 The issues and pull requests of `ethereum/lean-sphincs` up to #71 were read on 2026-12-11.
