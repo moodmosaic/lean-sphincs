@@ -15,7 +15,7 @@ The gas that Foundry measures is that of the frame plus 136, the call from its t
 
 | Property | Against | Cases | Result |
 | --- | --- | --- | --- |
-| the vectors of the Foundry test, and their gas | the 9 accepted and 26 refused vectors of `evm/test/LeanSphincs.t.sol`, `Spec.verify`, `evm/gas.json` | 35 | pass |
+| the vectors of the Foundry test, and their gas | the 10 accepted and 26 refused vectors of `evm/test/LeanSphincs.t.sol`, `Spec.verify`, `evm/gas.json` | 36 | pass |
 | the worst case of the gas model is the recorded bound | `execution_gas_model` of `evm/gas.json`, maximised again over the digits | 1 | pass |
 | the digit sum in lanes | the sum digit by digit | 3,000 | pass |
 | the verifier answers as the specification, hash by hash | `Spec.verify` over Keccak-f[1600], `sphincs.verify`, the ABI decoder of Solidity, the gas model and the bound | 300 | pass |
@@ -146,41 +146,47 @@ On `28e21de` the suite says:
 `evm/test/LeanSphincs.t.sol` calls the verifier with `abi.encodeCall`, and then flips every bit of the four words of the key and the message, a bit of every byte of the signature, and every bit of each counter; it sets the bytes that must be zero, and declares or encodes a signature one byte shorter or longer.
 The offset word is always `0xa0`, the padding always 18 zero bytes, and nothing follows it.
 
-Three verifiers that read the call data wrongly pass all 35 tests (`forge test`), and each fails here within 100 cases:
+Three verifiers that read the call data wrongly pass all 36 tests (`forge test`), and each fails here within 100 cases:
 
 | Fault put in `evm/src/LeanSphincs.sol` | `forge test` | `evm-property` |
 | --- | --- | --- |
-| the offset word is ignored: the signature is read at byte 196 | 35 pass | fails: bytes between the head and the signature |
-| a padding byte that is not zero is refused | 35 pass | fails: a padding byte set |
-| call data longer than 5,860 bytes reverts | 35 pass | fails: bytes after the signature |
+| the offset word is ignored: the signature is read at byte 196 | 36 pass | fails: bytes between the head and the signature |
+| a padding byte that is not zero is refused | 36 pass | fails: a padding byte set |
+| call data longer than 5,860 bytes reverts | 36 pass | fails: bytes after the signature |
 
 The verifier of the repository does none of this: it reads the signature where the offset word says, and ignores what it does not read, as the ABI decoder of Solidity does.
 `evm/gen.py` says that "a key and a message have one encoding" and that "bad calldata reverts"; it does not say which of these three calls is bad call data, and the tests take either answer.
 A test for each: a valid call with 32 bytes between the head and the signature and the offset `0xc0`; one with a padding byte set; one with a byte after the padding.
 The open pull request #26 has the first of the three for its Geas verifier, compared with this one (`test_geas_noncanonical_offset`); `main` has none.
+Pull request #72 adds the three to `check()` of `evm/gen.py`; with it each of the three verifiers fails the ten tests of valid signatures.
 
 ## Seeded faults
 
 Each fault was put in `evm/src/LeanSphincs.sol` at `28e21de` alone, built with `forge`, and run in the verifier's place (`LEANSPHINCS_VERIFIER_RUNTIME`).
+The verifier is the same at `2996a48`, where the Foundry test has one vector more (pull request #73): the column of `forge test` is of that tree, and the two columns after it are of `28e21de`, but for V12.
 
 | | Fault | `forge test` | `evm-property`, 100 cases | The scenario, 15 random sequences |
 | --- | --- | --- | --- | --- |
-| V1 | the offset word is ignored: the signature is read at byte 196 | 35 pass | fails: the verifier answers as the specification | passes |
-| V2 | the low bytes of `m1` are not checked | 9 fail | fails: the verifier answers as the specification | passes |
+| V1 | the offset word is ignored: the signature is read at byte 196 | 36 pass | fails: the verifier answers as the specification | passes |
+| V2 | the low bytes of `m1` are not checked | 10 fail | fails: the verifier answers as the specification | passes |
 | V3 | a digit sum above the target is taken | 3 fail | fails: the vectors; the verifier answers as the specification | passes |
 | V4 | the top level of the top tree takes the value on the left always | 3 fail | fails: the vectors; the verifier answers as the specification | fails |
-| V5 | a longer signature is taken | 9 fail | fails: the verifier answers as the specification | passes |
+| V5 | a longer signature is taken | 10 fail | fails: the verifier answers as the specification | passes |
 | V6 | the digit sum of layer 1 is not checked | 2 fail | fails: the vectors; the verifier answers as the specification | passes |
 | V7 | the last byte of the root is not compared | 1 fails | fails: the vectors; a root one bit from the key's is refused | passes |
-| V8 | the two high bytes of a counter are read as zero | 9 fail | fails: a refused call runs no more hashes than a verification | fails |
-| V9 | the chains of a refused layer run before it stops: the verifier of `1758c48` | 35 pass | fails: the verifier answers as the specification | passes |
-| V10 | a padding byte that is not zero is refused | 35 pass | fails: the verifier answers as the specification | passes |
-| V11 | call data longer than 5,860 bytes reverts | 35 pass | fails: the verifier answers as the specification | passes |
+| V8 | the two high bytes of a counter are read as zero | 10 fail | fails: a refused call runs no more hashes than a verification | fails |
+| V9 | the chains of a refused layer run before it stops: the verifier of `1758c48` | 36 pass | fails: the verifier answers as the specification | passes |
+| V10 | a padding byte that is not zero is refused | 36 pass | fails: the verifier answers as the specification | passes |
+| V11 | call data longer than 5,860 bytes reverts | 36 pass | fails: the verifier answers as the specification | passes |
+| V12 | the two high bytes of a counter are read in each other's place | 1 fails; 35 passed at `28e21de` | fails: the vectors; the fourth property passed a run of 100 cases and failed one of 300 | not run |
 
 - "The vectors" is the property that runs the vectors of the Foundry test again, so it fails where an accepted or a refused vector of `forge test` does. The generated properties caught each fault on their own.
 - V1, V10 and V11 are finding 2.
 - V9 is finding 1 put back: on a signature refused at the bottom layer the verifier hashes 381 inputs, and the specification 179. `forge test` passes it; pull request #67 says that `evm/gen.py --measure` now refuses it.
 - V8 passed one run of four at 100 cases. A signer's counter has no high byte set, so the fault shows only on a counter changed there, which the fourth property draws in about one case of a hundred: it failed in the three other runs, after 85, 7 and 86 cases. The property that flips a bit of the top counter fails on its first case in each of those three, and now runs on another bytecode as well as on the verifier.
+- V12 is the fault of pull request #73, which added the vector that fails on it (`python_counter_fedcc3cc`); before it the 35 tests passed, the flipped bits of the counters included, since such a verifier still refuses.
+  Here the fourth property compares the inputs of the hashes, so one flipped bit of a high byte of a counter shows it: a run of 300 cases failed at its 48th, shrunk to bit 0 of byte 3186 of the signature, "the verifier hashes other inputs than the specification: its 179 against 179".
+  It draws such a bit in one case of 52, so a run of 100 cases holds one in about six runs of seven; one run of 100 passed.
 - At `1758c48`, a first run at 100 cases, before the generator paired a signature with an odd encoding, missed V2: a byte that must be zero shows only on a signature that would be accepted, and the two were drawn apart, together in one case of a hundred.
 - In that run V7 was caught by the upstream vector alone. The property on the root was added for it.
 - The scenario caught V4 and V8 here, and V8 alone in the run at `1758c48`: its sequences are random. It calls in the canonical encoding and makes no signature off its digit sum.
