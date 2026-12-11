@@ -53,7 +53,7 @@ A report gives the share of each kind of case. The minimums of those shares are 
 | # | Finding                                                                                       | State                 |
 | - | --------------------------------------------------------------------------------------------- | --------------------- |
 | 1 | A refused call could use more gas and hashes than the stated worst case                       | fixed upstream by #67 |
-| 2 | The Foundry test never varies the encoding of a call: three wrong verifiers pass its 35 tests | stands                |
+| 2 | The Foundry test never varies the encoding of a call: three wrong verifiers pass its 36 tests | stands, #72 is open   |
 | 3 | No vector takes the first randomizer, and none is of the automated profile                    | stands                |
 | 4 | `formal/BUILT` does not cover the lakefile, the toolchain or the manifest                     | stands                |
 | 5 | `formal/BUILT` is taken over the sources joined end to end, without their names               | stands                |
