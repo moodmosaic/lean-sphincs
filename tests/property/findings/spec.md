@@ -74,6 +74,8 @@ Each row of `spec-property` is one function of the specification, on generated a
 
 ### 1. No vector takes the first randomizer, and none is of the automated profile
 
+Reported as issue #89 on 2026-12-11. On `f3b25a4` the four changes named here still pass `scripts/check.py`, and the first passes `forge test`.
+
 - Where: `evm/gen.py`, the vectors; `formal/Tests/Spec.lean`, the known answers of the randomizer.
 - `sign` tries `R0`, `R0 + 1`, … and takes the first whose top leaf is kept. For standard users that is one try in 256 on average, so a vector takes `R0` itself once in 256.
 - None does. The standard vector of `formal/Tests/Spec.lean` takes `R0 + 52`, and says so: `toNat R = toNat R0 + 52`.
