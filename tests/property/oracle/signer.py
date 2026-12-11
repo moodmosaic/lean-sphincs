@@ -109,15 +109,15 @@ def layers(pk, m, sig):
     return out
 
 
-def resign(name, m, sig, layer, total, skip, counter_only):
+def resign(name, m, sig, layer, total, skip, counter_only, start=0):
     """The signature with the one-time signature of a layer made again, at another counter.
 
-    The counter is the first from 0, not the signature's own, after `skip` others, whose digits sum to `total`.
-    With `counter_only` the chain values stay those of the signature, so they no longer fit the digits."""
+    The counter is the first from `start`, not the signature's own, after `skip` others, whose digits sum to
+    `total`.  With `counter_only` the chain values stay those of the signature, so they no longer fit the digits."""
     pk, (seed, P, _, _, _, _, _) = key(name)
     at, M, tree, leaf = layers(pk, m, sig)[layer]
     own = int.from_bytes(sig[at : at + 4], "big")
-    c = 0
+    c = start
     while True:
         x = sphincs.digits(P, layer, tree, leaf, M, sphincs.be32(c))
         if c != own and sum(x) == total:
