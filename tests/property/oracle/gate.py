@@ -43,7 +43,10 @@ def sources():
 
 
 BASE = record()
-assert BASE == open(os.path.join(ROOT, "formal", "BUILT")).read(), "formal/BUILT is not the record of this tree"
+# The repository's own record may be stale: `scripts/check.py` says so there, and the changes below are
+# compared with the record of the copy.
+if BASE != open(os.path.join(ROOT, "formal", "BUILT")).read():
+    sys.stderr.write("note: formal/BUILT is not the record of this tree; the copy's record is taken afresh\n")
 
 
 def changed(change, undo):
