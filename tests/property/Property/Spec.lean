@@ -71,6 +71,10 @@ def genSeed : Gen (List UInt8) :=
     (2, genBytesN 32),
     (1, genBytes (.linear 0 64))]
 
+/-- A seed of key generation: 32 bytes, of one value or any.  `sphincs.keygen` refuses another length. -/
+def genKeySeed : Gen (List UInt8) :=
+  Gen.frequency [(2, (List.replicate 32 ·) <$> Gen.integral (.constant 0 3)), (1, genBytesN 32)]
+
 /-- A message: one of a few, or any 36 bytes. -/
 def genMessage : Gen (List UInt8) :=
   Gen.frequency [
@@ -275,7 +279,8 @@ def oneTimeKey (oracle : Oracle) (leafCost : Nat) : Property IO := propertyM do
     hex pk === (← oracle.ask ("wotspk" :: p.secretWords))
     if p.P.length = N && p.S.length = 32 then calls.count === leafCost
 
-/-- The search of a counter, from any start, with any number of attempts. -/
+/-- The search of a counter, from any start, with any number of attempts.  From 0 it is the search of
+`sphincs.wots_sign`, which is stopped at the same number. -/
 def counterSearch (oracle : Oracle) : Property IO := propertyM do
   let p ← forAllWith Place.text genPlace
   let attempts ← forAll (Gen.frequency [(1, Gen.nat (.constant 0 3)), (4, Gen.nat (.linear 0 4000))])
@@ -286,7 +291,10 @@ def counterSearch (oracle : Oracle) : Property IO := propertyM do
     cover 15 "a counter is found" found.isSome
     cover 15 "no counter is found" found.isNone
     classify "the search starts at 0" (start = 0)
+    cover 3 "sphincs.wots_sign finds no counter" (start = 0 && found.isNone)
     let python ← oracle.ask (["counter"] ++ p.words ++ [hex p.M, toString attempts, toString start])
+    if start = 0 then
+      (← oracle.ask (["wotscounter"] ++ p.secretWords ++ [hex p.M, toString attempts])) === python
     match found with
     | none =>
       python === "none"
@@ -427,12 +435,11 @@ def genHeight : Gen Nat :=
 
 /-- Key generation at any pruning height: the key, the kept nodes and the surrogates, and its cost. -/
 def keyGeneration (oracle : Oracle) : Property IO := propertyM do
-  let S ← forAllWith hex genSeed
+  let S ← forAllWith hex genKeySeed
   let b ← forAll genHeight
   pure do
     cover 5 "one leaf is kept" (b = 0)
     cover 2 "64 leaves or more are kept" (b ≥ 6)
-    classify "the seed is not 32 bytes" (S.length ≠ 32)
     let ((pk, sk), calls) := runLogged (keygen S b)
     pk === sk.P ++ sk.root
     pk.length === 2 * N
@@ -455,9 +462,8 @@ def keyGeneration (oracle : Oracle) : Property IO := propertyM do
     let first := (sk.kept.getD 0 []).getD 0 []
     run (climb (treeNode sk.P 2 0) first 0 (path ++ sk.surrogates)) === sk.root
     run (climb (treeNode sk.P 2 0) first 0 path) === keptRoot
-    if S.length = 32 then
-      let cost ← oracle.ask ["keygencost", toString b]
-      s!"{calls.count}\t{(paddedInputs calls).length}" === cost
+    let cost ← oracle.ask ["keygencost", toString b]
+    s!"{calls.count}\t{(paddedInputs calls).length}" === cost
     -- The nodes that the signer keeps are the bytes that the model counts.
     toString (sk.kept.flatten.flatten.length + sk.surrogates.flatten.length) ===
       (← oracle.ask ["statebytes", toString b])
@@ -499,9 +505,30 @@ def keyDerivation (oracle : Oracle) : Property IO := propertyM do
     else
       python === "refused"
 
+/-- A seed of another length than 32 bytes: the specification makes a key of it, and `sphincs.keygen` refuses
+it.  The specification is run to its first call of the permutation, which reads the seed. -/
+def keySeedLengths (oracle : Oracle) : Property IO := propertyM do
+  let length ← forAll (Gen.frequency [
+    (2, pure 0),
+    (3, Gen.element [31, 33]),
+    (3, Gen.nat (.constant 1 30)),
+    (3, Gen.nat (.constant 34 80))])
+  let S ← forAllWith hex (genBytesN length)
+  let b ← forAll (Gen.element [Profile.standard.b, Profile.automated.b])
+  pure do
+    cover 8 "the seed is empty" (length = 0)
+    cover 12 "one byte short or long" (length = 31 || length = 33)
+    cover 12 "shorter than that" (0 < length && length < 31)
+    cover 12 "longer than that" (length > 33)
+    match runToFirstCall (keygen S b) with
+    | .error _ => pure ()
+    | .ok _ => failWith s!"the specification makes no call for a seed of {length} bytes"
+    (← oracle.ask ["derive", hex S, toString b]) === "refused"
+
 /-! ### The signer -/
 
-/-- The search of a randomizer, from any start, across the wrap at `2^144`. -/
+/-- The search of a randomizer, from any start, across the wrap at `2^144`: `sphincs.randomizer`, stopped at the
+same number of attempts. -/
 def randomizerSearch (oracle : Oracle) : Property IO := propertyM do
   let P ← forAllWith hex genHash
   let root ← forAllWith hex genHash
@@ -534,9 +561,9 @@ def randomizerSearch (oracle : Oracle) : Property IO := propertyM do
 
 /-- The randomizer of a signature that `sphincs.py` makes is the one that the first lines of `sign` find.
 
-The search of the Python is inside its `sign`, and a signature of the specification takes a minute, so the two
-whole signers meet on few signatures, none of which takes the first randomizer.  Here the key keeps most of the
-top leaves, and only the randomizer is compared. -/
+`sphincs.sign` gives its search the first randomizer, and a signature of the specification takes a minute, so
+the two whole signers meet on few signatures, none of which takes the first randomizer.  Here the key keeps most
+of the top leaves, and only the randomizer is compared. -/
 def signedRandomizer (oracle : Oracle) : Property IO := propertyM do
   let P ← forAllWith hex genHash
   let prf ← forAllWith hex (genBytesN 32)
@@ -554,8 +581,8 @@ def signedRandomizer (oracle : Oracle) : Property IO := propertyM do
 
 /-- The search inside `sphincs.sign` goes on from 0 after `2^144 - 1`.
 
-`the search of a randomizer` holds the specification to the lines of that search repeated in the oracle, and the
-first randomizer of a signature is never that near the wrap.  Here the hash that gives `sphincs.sign` its first
+`the search of a randomizer` holds the specification to `sphincs.randomizer` from any start, and the first
+randomizer of a signature is never that near the wrap.  Here the hash that gives `sphincs.sign` its first
 randomizer answers `2^144 - k`. -/
 def signedRandomizerWraps (oracle : Oracle) : Property IO := propertyM do
   let P ← forAllWith hex genHash
@@ -598,7 +625,7 @@ def topPath (oracle : Oracle) : Property IO := propertyM do
     sig.drop (layerStart 2 + 4 + V * N) === (siblings ++ surrogates).flatten
 
 /-- A message of another length is refused by both signers: by the specification before any call of the
-permutation, by `sphincs.sign` at its assertion.  The key is made by hand and keeps every top leaf. -/
+permutation, by `sphincs.sign` with `None`.  The key is made by hand and keeps every top leaf. -/
 def signLengths (oracle : Oracle) : Property IO := propertyM do
   let P ← forAllWith hex genHash
   let prf ← forAllWith hex (genBytesN 32)
@@ -865,6 +892,8 @@ def main (args : List String) : IO UInt32 := do
       (profiles oracle).withTests 1),
     ("the first read of key generation at the two profiles",
       ((keyDerivation oracle).withTests cases).withCoverFrom long),
+    ("a seed of another length makes a key in the specification, and sphincs.keygen refuses it",
+      ((keySeedLengths oracle).withTests cases).withCoverFrom long),
     ("the search of a randomizer, across the wrap", ((randomizerSearch oracle).withTests cases).withCoverFrom long),
     ("the randomizer of a signature of sphincs.py", ((signedRandomizer oracle).withTests cases).withCoverFrom 50),
     ("the search inside sphincs.sign, across the wrap",
