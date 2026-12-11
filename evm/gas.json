@@ -1,5 +1,5 @@
 {
- "forge": "1.9.0",
+ "forge": "1.10.1",
  "solc": "0.8.39",
  "verifier": "LeanSphincs",
  "n": 18,
@@ -68,7 +68,7 @@
   ]
  },
  "verifier_sha256": "f12b0f0beafafae0b6d71f5877da4e96ccd5dbb5e083c8f817e3e257221bf50e",
- "test_sha256": "7193dfb27fa6d479f19f80003ab0552a952334de1348d550fc6a283aaf4e979e",
+ "test_sha256": "e2e0d3aea6f9d8264f3657574a8fde3761854d6bbb3a995460db6b1fff298402",
  "calldata_zero_bytes_of_each_vector": [
   170,
   170,

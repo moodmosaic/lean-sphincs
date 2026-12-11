@@ -82,6 +82,17 @@ contract LeanSphincsTest {
         }
         (ok,) = run(cd);
         require(ok);
+        // other encodings of the call, which the ABI decoder takes: the signature 32 bytes further on (the offset
+        // word 0xc0, and a word that nothing reads before the length), a padding byte set, a byte after the padding
+        (ok,) = run(bytes.concat(abi.encodeWithSelector(v.verify.selector, P, root, m0, m1, uint256(0xc0),
+            type(uint256).max), abi.encode(sig.length), sig, new bytes(18)));
+        require(ok, "a valid signature at another offset is rejected");
+        cd[196 + sig.length] = 0x01;
+        (ok,) = run(cd);
+        require(ok, "a valid signature with a padding byte set is rejected");
+        cd[196 + sig.length] = 0x00;
+        (ok,) = run(bytes.concat(cd, hex"01"));
+        require(ok, "a valid signature with a byte after the padding is rejected");
         // other lengths, the bytes of the call left as they are: the length word alone, one less and one more
         // (the length is the word before the signature, at 164 of the calldata)
         uint256 len = sig.length;
