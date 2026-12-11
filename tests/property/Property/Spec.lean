@@ -455,6 +455,46 @@ def keyGeneration (oracle : Oracle) : Property IO := propertyM do
     if S.length = 32 then
       let cost ← oracle.ask ["keygencost", toString b]
       s!"{calls.count}\t{(paddedInputs calls).length}" === cost
+    -- The nodes that the signer keeps are the bytes that the model counts.
+    toString (sk.kept.flatten.flatten.length + sk.surrogates.flatten.length) ===
+      (← oracle.ask ["statebytes", toString b])
+
+/-- The two profiles: the height and the limit of each in the specification, in `sphincs.py` and in
+`scripts/scheme.py`. -/
+def profiles (oracle : Oracle) : Property IO := propertyM do
+  pure do
+    let heights := s!"{Profile.standard.b} {Profile.automated.b}"
+    match (← oracle.ask ["profiles"]).splitOn "\t" with
+    | [python, model, limits] =>
+      annotate "the heights of sphincs.py, of scripts/scheme.py, and the limits of scripts/scheme.py"
+      python === heights
+      model === heights
+      limits === s!"{Profile.standard.limit} {Profile.automated.limit}"
+    | answer => failWith s!"the oracle answered {answer}"
+
+/-- The first read of key generation at the two profiles: the public parameter `P` and the secret `prf`.
+
+Key generation at `b = 10` takes the specification 40 seconds, and hours at `b = 18`, so it is run here to its
+first call of the permutation, which is that read.  `sphincs.keygen` is run as it stands, to its first one-time
+key: it refuses a `b` that is no profile, and the keys of the other properties are made around that. -/
+def keyDerivation (oracle : Oracle) : Property IO := propertyM do
+  let S ← forAllWith hex (genBytesN 32)
+  let b ← forAll (Gen.frequency [
+    (1, pure Profile.standard.b), (1, pure Profile.automated.b), (1, Gen.nat (.constant 0 255))])
+  pure do
+    let profile := b = Profile.standard.b || b = Profile.automated.b
+    cover 15 "the standard profile" (b = Profile.standard.b)
+    cover 15 "the automated profile" (b = Profile.automated.b)
+    cover 15 "no profile: sphincs.keygen refuses" (!profile)
+    let python ← oracle.ask ["derive", hex S, toString b]
+    if profile then
+      match runToFirstCall (keygen S b) with
+      | .error (_, output) =>
+        let read := (rateOf output).take (N + 32)
+        python === s!"{hex (read.take N)}\t{hex (read.drop N)}"
+      | .ok _ => failWith "key generation made no call of the permutation"
+    else
+      python === "refused"
 
 /-! ### The signer -/
 
@@ -508,6 +548,74 @@ def signedRandomizer (oracle : Oracle) : Property IO := propertyM do
     found.map (·.1) === some python
     cover 30 "the first randomizer is taken" (toNat python = start)
     cover 15 "a later randomizer is taken" (toNat python ≠ start)
+
+/-- The search inside `sphincs.sign` goes on from 0 after `2^144 - 1`.
+
+`the search of a randomizer` holds the specification to the lines of that search repeated in the oracle, and the
+first randomizer of a signature is never that near the wrap.  Here the hash that gives `sphincs.sign` its first
+randomizer answers `2^144 - k`. -/
+def signedRandomizerWraps (oracle : Oracle) : Property IO := propertyM do
+  let P ← forAllWith hex genHash
+  let prf ← forAllWith hex (genBytesN 32)
+  let root ← forAllWith hex genHash
+  let b ← forAll (Gen.nat (.constant 11 15))
+  let m ← forAllWith hex genMessage
+  let k ← forAll (Gen.nat (.constant 1 4))
+  pure do
+    let sk : SecretKey := ⟨[], P, prf, root, b, [], []⟩
+    let start := 2 ^ (8 * N) - k
+    let python ← oracle.askBytes
+      ["signedrandomizer", hex P, hex prf, hex root, toString b, hex m, toString start]
+    cover 40 "the search goes on from 0" (toNat python < start)
+    (run (randomizer sk m ATTEMPTS start)).map (·.1) === some python
+
+/-- The path of the top layer in a signature of `sphincs.py`, at the two profiles.
+
+No key of a profile is generated here, for its time, and the key by hand of the property above has one value for
+every node.  The key of this one numbers them: the node of its top tree at height `z` and index `i` is `z` in two
+bytes and `i` in sixteen, and a surrogate is `ffff` and its number.  The path of a signature is then the sibling
+of the leaf's ancestor at each kept height, and the surrogates after them. -/
+def topPath (oracle : Oracle) : Property IO := propertyM do
+  let P ← forAllWith hex genHash
+  let prf ← forAllWith hex (genBytesN 32)
+  let root ← forAllWith hex genHash
+  let b ← forAll (Gen.element [Profile.standard.b, Profile.automated.b])
+  let m ← forAllWith hex genMessage
+  pure do
+    let sig ← oracle.askBytes ["signnumbered", hex P, hex prf, hex root, toString b, hex m]
+    sig.length === SIG
+    let leaf := (position (run (digest (sig.take N) P root m)).1 2).2
+    annotate s!"the top leaf is {leaf}"
+    cover 25 "the standard profile" (b = Profile.standard.b)
+    cover 25 "the automated profile" (b = Profile.automated.b)
+    cover 10 "a leaf of the upper half of the top tree" (leaf ≥ 2 ^ 17)
+    ensure (leaf < 2 ^ b) s!"the top leaf {leaf} is not one of the 2^{b} kept"
+    let siblings := (List.range b).map fun z => be 2 z ++ be (N - 2) ((leaf / 2 ^ z).xor 1)
+    let surrogates := (List.range (18 - b)).map fun j => [0xFF, 0xFF] ++ be (N - 2) j
+    sig.drop (layerStart 2 + 4 + V * N) === (siblings ++ surrogates).flatten
+
+/-- A message of another length is refused by both signers: by the specification before any call of the
+permutation, by `sphincs.sign` at its assertion.  The key is made by hand and keeps every top leaf. -/
+def signLengths (oracle : Oracle) : Property IO := propertyM do
+  let P ← forAllWith hex genHash
+  let prf ← forAllWith hex (genBytesN 32)
+  let root ← forAllWith hex genHash
+  let length ← forAll (Gen.frequency [
+    (2, pure 0),
+    (3, Gen.element [MSG_LEN - 1, MSG_LEN + 1]),
+    (3, Gen.nat (.constant 1 (MSG_LEN - 2))),
+    (3, Gen.nat (.constant (MSG_LEN + 2) 80))])
+  let m ← forAllWith hex (genBytesN length)
+  pure do
+    cover 8 "the message is empty" (length = 0)
+    cover 12 "one byte short or long" (length + 1 = MSG_LEN || length = MSG_LEN + 1)
+    cover 12 "shorter than that" (0 < length && length + 1 < MSG_LEN)
+    cover 12 "longer than that" (length > MSG_LEN + 1)
+    let sk : SecretKey := ⟨List.replicate 32 0, P, prf, root, Profile.automated.b, [], []⟩
+    match runToFirstCall (sign sk m) with
+    | .ok signature => signature === none
+    | .error _ => failWith s!"the specification hashes a message of {length} bytes"
+    (← oracle.ask ["signlength", hex P, hex prf, hex root, hex m]) === "refused"
 
 /-- One layer of a signature: the one-time signature, the siblings, and the root that the layer above signs. -/
 def layerSignature (oracle : Oracle) : Property IO := propertyM do
@@ -583,14 +691,24 @@ inductive Subject where
   | lengths (pk m sig : Int)
   /-- Any bytes of the right lengths. -/
   | junk
+  /-- A signature with a layer signed again at a digit sum next to the target. -/
+  | offSum (layer total : Nat)
+  /-- A signature with the last bit of its top path flipped: it reaches a root, and not the key's. -/
+  | wrongRoot
   deriving Repr
 
 def genSubject : Gen Subject := do
   let delta := Gen.element [(-1 : Int), 0, 0, 1]
-  Gen.frequency [(3, pure .signed), (2, .lengths <$> delta <*> delta <*> delta), (1, pure .junk)]
+  Gen.frequency [
+    (3, pure .signed),
+    (2, .lengths <$> delta <*> delta <*> delta),
+    (1, pure .junk),
+    (2, .offSum <$> genLayer <*> Gen.element [T - 1, T + 1]),
+    (2, pure .wrongRoot)]
 
-/-- The verifier on signatures, on parts of other lengths and on any bytes: the answer of the Python, in no more
-calls than the model says. -/
+/-- The verifier on signatures, on parts of other lengths, on any bytes, and on signatures that it refuses at a
+digit sum or at the root: the answer of the Python, in no more calls than the model says, and in as many as the
+model says where the specification stops. -/
 def verified (oracle : Oracle) (model : String → Nat) : Property IO := propertyM do
   let seed ← forAll (Gen.integral (.constant 0 3))
   let b ← forAll (Gen.nat (.constant 0 6))
@@ -605,15 +723,22 @@ def verified (oracle : Oracle) (model : String → Nat) : Property IO := propert
     let signed ← oracle.askBytes ["sign", hex S, toString b, hex m]
     let resize (bytes : List UInt8) (delta : Int) (byte : UInt8) : List UInt8 :=
       if delta < 0 then bytes.dropLast else if delta > 0 then bytes ++ [byte] else bytes
-    let (pk, m, sig) := match subject with
-      | .signed => (pk, m, signed)
+    let (pk, m, sig) ← match subject with
+      | .signed => pure (pk, m, signed)
       | .lengths dpk dm dsig =>
-        (resize pk dpk (more.getD 0 0), resize m dm (more.getD 1 0), resize signed dsig (more.getD 2 0))
-      | .junk => (pk, m, junk)
+        pure (resize pk dpk (more.getD 0 0), resize m dm (more.getD 1 0), resize signed dsig (more.getD 2 0))
+      | .junk => pure (pk, m, junk)
+      | .offSum layer total =>
+        let again ← oracle.askBytes
+          ["resign", hex S, toString b, hex m, hex signed, toString layer, toString total]
+        pure (pk, m, again)
+      | .wrongRoot => pure (pk, m, signed.modify (SIG - 1) (· ^^^ 1))
     let (accepted, calls) := runLogged (verify pk m sig)
     let rightLengths := pk.length = 2 * N && m.length = MSG_LEN && sig.length = SIG
-    cover 25 "accepted" accepted
-    cover 10 "a part has another length" (!rightLengths)
+    cover 15 "accepted" accepted
+    cover 6 "a part has another length" (!rightLengths)
+    cover 8 "refused at a digit sum" (match subject with | .offSum .. => true | _ => false)
+    cover 8 "refused at the root alone" (match subject with | .wrongRoot => true | _ => false)
     toString accepted === (← oracle.ask ["verify", hex pk, hex m, hex sig])
     ensure (calls.count ≤ model "VERIFY") s!"the verifier made {calls.count} calls"
     if !rightLengths then
@@ -624,7 +749,65 @@ def verified (oracle : Oracle) (model : String → Nat) : Property IO := propert
       (paddedInputs calls).length === model "VERIFY_CALLS"
     match subject with
     | .signed => accepted === true
+    | .offSum layer _ =>
+      -- The specification refuses at the digit sum of a layer, before its chains.
+      accepted === false
+      let passed := (List.range layer).map fun l =>
+        model "ENCODING" + model "WOTS_VERIFY_STEPS" * model "STEP" + model "WOTS_PK" + LAYERS.getD l 0 * model "NODE"
+      calls.count === model "DIGEST" + model "FORS_VERIFY" + passed.sum + model "ENCODING"
+    | .wrongRoot =>
+      accepted === false
+      calls.count === model "VERIFY"
+      (paddedInputs calls).length === model "VERIFY_CALLS"
     | _ => pure ()
+
+/-- Another length for a part: none of it, a byte less, a byte more, some of it, or twice. -/
+inductive Resize where
+  | empty
+  | shorter
+  | longer
+  | cut (percent : Nat)
+  | twice
+  deriving Repr
+
+def Resize.of (bytes : List UInt8) : Resize → List UInt8
+  | .empty => []
+  | .shorter => bytes.dropLast
+  | .longer => bytes ++ [0]
+  | .cut percent => bytes.take (1 + (bytes.length - 3) * percent / 100)
+  | .twice => bytes ++ bytes
+
+def genResize : Gen Resize :=
+  Gen.frequency [
+    (2, pure .empty), (1, pure .shorter), (1, pure .longer), (1, .cut <$> Gen.nat (.constant 0 100)),
+    (1, pure .twice)]
+
+/-- A key, a message or a signature of another length is refused by both verifiers, an empty one too: by the
+specification before any call of the permutation.  `the verifier, and its cost` changes the parts of a signed
+triple by one byte, and one case in three of this one changes more than one part.
+
+The parts are any bytes, and the signature one byte repeated: a failure then has little to shrink. -/
+def verifyLengths (oracle : Oracle) : Property IO := propertyM do
+  let pk ← forAllWith hex (genBytesN (2 * N))
+  let m ← forAllWith hex genMessage
+  let sig ← forAllWith (fun bytes => hex (bytes.take 4)) ((List.replicate SIG ·) <$> genByte)
+  -- The parts of another length: the key is 1, the message 2, the signature 4.
+  let parts ← forAll (Gen.frequency [(2, Gen.element [1, 2, 4]), (1, Gen.element [3, 5, 6, 7])])
+  let resizes ← forAll (Gen.list (.singleton 3) genResize)
+  pure do
+    let resized (i : Nat) (bytes : List UInt8) : List UInt8 :=
+      if parts / 2 ^ i % 2 = 1 then (resizes.getD i .empty).of bytes else bytes
+    let (pk, m, sig) := (resized 0 pk, resized 1 m, resized 2 sig)
+    annotate s!"a key of {pk.length} bytes, a message of {m.length}, a signature of {sig.length}"
+    cover 10 "the key alone" (parts = 1)
+    cover 10 "the message alone" (parts = 2)
+    cover 10 "the signature alone" (parts = 4)
+    cover 15 "more than one part" (parts != 1 && parts != 2 && parts != 4)
+    cover 15 "a part is empty" (pk.isEmpty || m.isEmpty || sig.isEmpty)
+    match runToFirstCall (verify pk m sig) with
+    | .ok accepted => accepted === false
+    | .error _ => failWith "the specification hashes parts of these lengths"
+    (← oracle.ask ["verify", hex pk, hex m, hex sig]) === "false"
 
 end SpecProperty
 
@@ -638,8 +821,8 @@ def main (args : List String) : IO UInt32 := do
     match pair.splitOn "=" with
     | [name, value] => value.toNat?.map (name, ·)
     | _ => none
-  let names := ["STEP", "NODE", "WOTS_DERIVE", "FORS_TREE_DERIVE", "ENCODING", "DIGEST", "RND", "ROOTS", "LEAF",
-    "FORS_SIGN", "LOWER_TREES", "TARGET_SUM", "VERIFY", "VERIFY_CALLS"]
+  let names := ["STEP", "NODE", "WOTS_DERIVE", "FORS_TREE_DERIVE", "WOTS_PK", "ENCODING", "DIGEST", "RND", "ROOTS",
+    "LEAF", "FORS_SIGN", "FORS_VERIFY", "WOTS_VERIFY_STEPS", "LOWER_TREES", "TARGET_SUM", "VERIFY", "VERIFY_CALLS"]
   for name in names do
     if (pairs.lookup name).isNone then throw (IO.userError s!"scripts/scheme.py has no {name}")
   let model (name : String) : Nat := (pairs.lookup name).getD 0
@@ -675,11 +858,23 @@ def main (args : List String) : IO UInt32 := do
     ("the position of an index at a layer", (positioned oracle).withTests cases),
     ("key generation at any pruning height, and its cost",
       (((keyGeneration oracle).withTests (few 2)).withCoverFrom (fewOf long 2)).withShrinks 8),
+    ("the two profiles of the specification, of sphincs.py and of scripts/scheme.py",
+      (profiles oracle).withTests 1),
+    ("the first read of key generation at the two profiles",
+      ((keyDerivation oracle).withTests cases).withCoverFrom long),
     ("the search of a randomizer, across the wrap", ((randomizerSearch oracle).withTests cases).withCoverFrom long),
     ("the randomizer of a signature of sphincs.py", ((signedRandomizer oracle).withTests cases).withCoverFrom 50),
+    ("the search inside sphincs.sign, across the wrap",
+      (((signedRandomizerWraps oracle).withTests (few 2)).withCoverFrom (fewOf long 2)).withShrinks 20),
+    ("the top path of a signature of sphincs.py, at the two profiles",
+      (((topPath oracle).withTests (few 2)).withCoverFrom (fewOf long 2)).withShrinks 20),
+    ("a message of another length is refused by both signers",
+      (((signLengths oracle).withTests cases).withCoverFrom long).withShrinks 20),
     ("one layer of a signature", ((layerSignature oracle).withTests (few 5)).withShrinks 4),
     ("the verifier, and its cost",
       (((verified oracle model).withTests (few 2)).withCoverFrom (fewOf long 2)).withShrinks 4),
+    ("a part of another length is refused before any call",
+      (((verifyLengths oracle).withTests cases).withCoverFrom long).withShrinks 100),
     ("the known answers of formal/Tests/Spec.lean are those of sphincs.py", (leanVectors oracle).withTests 1),
     ("a whole signature is the Python signer's, at the cost of the model",
       ((wholeSignature oracle model).withTests (few 50)).withShrinks 0)] select

@@ -20,14 +20,23 @@
 #     digest <R> <P> <root> <m>                     `<index> <indices>`
 #     position <index> <layer>                      `<tree> <leaf>`
 #     keygen <S> <b>                                `<pk> <prf> <kept> <surrogates>`
+#     derive <S> <b>                                `<P> <prf>` of `sphincs.keygen` as it stands, or `refused`.
+#     profiles                                      `<heights> <heights> <limits>`, each of the standard profile
+#                                                   and of the automated: sphincs.py, then scripts/scheme.py twice.
 #     randomizer <P> <root> <b> <m> <attempts> <R>  `<R> <index> <indices>`
 #     start <S> <b> <m>                             The first randomizer that `sign` tries, as a number.
 #     signlayer <S> <b> <index> <layer> <M>         `<sig> <root>`
 #     sign <S> <b> <m>
+#     resign <S> <b> <m> <sig> <layer> <total>      The signature, a layer signed again at that digit sum.
+#     signlength <P> <prf> <root> <m>               `refused` or `signed`: `sphincs.sign` on a message of any length.
+#     signnumbered <P> <prf> <root> <b> <m>         A signature of a key whose top nodes are numbered.
 #     verify <pk> <m> <sig>
 #     model                                         The numbers of scripts/scheme.py, `name=value` each.
 #     keygencost <b>                                `<permutations> <hash calls>` of scripts/scheme.py.
-#     signedrandomizer <P> <prf> <root> <b> <m>     The randomizer of what `sphincs.sign` signs.
+#     statebytes <b>                                `state_bytes` of scripts/scheme.py.
+#     signedrandomizer <P> <prf> <root> <b> <m> [<first>]
+#                                                   The randomizer of what `sphincs.sign` signs; with `first`, when
+#                                                   its search starts at that number.
 #     leanvectors                                   `<name>=<0 or 1>` each: a vector of formal/Tests/Spec.lean is
 #                                                   what sphincs.py makes.
 #
@@ -110,12 +119,81 @@ class AnyLevel:
         return bytes(N)
 
 
-def signed_randomizer(P, prf, root, b, m):
+class NumberedLevel:
+    """A level of a kept subtree that nobody built: a node is its height in two bytes, then its index."""
+
+    def __init__(self, height):
+        self.height = height
+
+    def __getitem__(self, index):
+        return self.height.to_bytes(2, "big") + index.to_bytes(N - 2, "big")
+
+
+def signed_randomizer(P, prf, root, b, m, first=None):
     """The randomizer of what `sphincs.sign` itself signs, for a key that keeps `2^b` top leaves.
 
     The search is inside `sign`, so the key is made by hand: its kept subtree is not built, which the
-    search does not read."""
-    return sphincs.sign((bytes(32), P, prf, root, b, [AnyLevel()] * b, []), m)[:N]
+    search does not read.  With `first`, the hash that gives `sign` its first randomizer answers that number."""
+    keccak256 = sphincs.keccak256
+
+    def answered(data):
+        if first is not None and data == prf + P + sphincs.FRAME + m:
+            return first.to_bytes(N, "big") + bytes(32 - N)
+        return keccak256(data)
+
+    sphincs.keccak256 = answered
+    try:
+        return sphincs.sign((bytes(32), P, prf, root, b, [AnyLevel()] * b, []), m)[:N]
+    finally:
+        sphincs.keccak256 = keccak256
+
+
+def sign_numbered(P, prf, root, b, m):
+    """A signature of `sphincs.sign` for a key by hand that keeps `2^b` top leaves, with a top path to read.
+
+    The node of its kept subtree at height `z` and index `i` is `z` in two bytes and `i` in sixteen, and a
+    surrogate is `ffff` and its number."""
+    surrogates = [b"\xff\xff" + j.to_bytes(N - 2, "big") for j in range(LAYERS[2] - b)]
+    return sphincs.sign((bytes(32), P, prf, root, b, [NumberedLevel(z) for z in range(b)], surrogates), m)
+
+
+def sign_length(P, prf, root, m):
+    """Whether `sphincs.sign` refuses a message, for a key by hand that keeps every top leaf."""
+    try:
+        sphincs.sign((bytes(32), P, prf, root, LAYERS[2], [AnyLevel()] * LAYERS[2], []), m)
+    except AssertionError:
+        return "refused"
+    return "signed"
+
+
+class Derived(Exception):
+    """Key generation reached its first one-time key."""
+
+
+def derive(S, b):
+    """`P` and `prf` of `sphincs.keygen` as it stands, which is stopped at its first one-time key; or `refused`.
+
+    `key` below makes keys of any height around the assertion of `keygen`; this runs the assertion."""
+    reads = []
+    shake256, wots_pk = sphincs.shake256, sphincs.wots_pk
+
+    def read(data, length):
+        reads.append(shake256(data, length))
+        return reads[-1]
+
+    def stop(*arguments):
+        raise Derived
+
+    sphincs.shake256, sphincs.wots_pk = read, stop
+    try:
+        sphincs.keygen(S, b)
+    except AssertionError:
+        return "refused"
+    except Derived:
+        pass
+    finally:
+        sphincs.shake256, sphincs.wots_pk = shake256, wots_pk
+    return tohex(reads[0][:N]) + "\t" + tohex(reads[0][N:])
 
 
 def sign_layer(sk, index, layer, M):
@@ -219,8 +297,21 @@ def answer(words):
             if found is None:
                 return "none"
             return f"{tohex(found[0])}\t{found[1]}\t{numbers(found[2])}"
-        case ["signedrandomizer", P, prf, root, b, m]:
-            return tohex(signed_randomizer(unhex(P), unhex(prf), unhex(root), int(b), unhex(m)))
+        case ["signedrandomizer", P, prf, root, b, m, *first]:
+            first = int(first[0]) if first else None
+            return tohex(signed_randomizer(unhex(P), unhex(prf), unhex(root), int(b), unhex(m), first))
+        case ["signnumbered", P, prf, root, b, m]:
+            return tohex(sign_numbered(unhex(P), unhex(prf), unhex(root), int(b), unhex(m)))
+        case ["signlength", P, prf, root, m]:
+            return sign_length(unhex(P), unhex(prf), unhex(root), unhex(m))
+        case ["derive", S, b]:
+            return derive(unhex(S), int(b))
+        case ["profiles"]:
+            return "\t".join([
+                f"{sphincs.STANDARD} {sphincs.AUTOMATED}",
+                f"{scheme.STANDARD} {scheme.AUTOMATED}",
+                f"{scheme.LIMITS[scheme.STANDARD]} {scheme.LIMITS[scheme.AUTOMATED]}",
+            ])  # fmt: skip
         case ["start", S, b, m]:
             _, (_, P, prf, _, _, _, _) = key(unhex(S), int(b))
             return str(int.from_bytes(sphincs.keccak256(prf + P + sphincs.FRAME + unhex(m))[:N], "big"))
@@ -231,6 +322,9 @@ def answer(words):
         case ["sign", S, b, m]:
             _, sk = key(unhex(S), int(b))
             return tohex(sphincs.sign(sk, unhex(m)))
+        case ["resign", S, b, m, sig, layer, total]:
+            name = f"{unhex(S).hex()}:{b}:-"
+            return tohex(signer.resign(name, unhex(m), unhex(sig), int(layer), int(total), 0, False))
         case ["verify", pk, m, sig]:
             return "true" if sphincs.verify(unhex(pk), unhex(m), unhex(sig)) else "false"
         case ["model"]:
@@ -239,6 +333,8 @@ def answer(words):
             return lean_vectors()
         case ["keygencost", b]:
             return f"{scheme.keygen(int(b))}\t{scheme.keygen_calls(int(b))}"
+        case ["statebytes", b]:
+            return str(scheme.state_bytes(int(b)))
     return "error unknown command"
 
 
