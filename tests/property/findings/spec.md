@@ -6,7 +6,7 @@ Drivers `Property/Spec.lean` and `Property/Hash.lean`; oracles `oracle/spec.py`,
     lake exe hash-property 300
     lake exe spec-property 200
 
-`formal/Scheme/Spec.lean` at `1758c48` is run over Keccak-f[1600]; `evm/sphincs.py` is run on the hashes of hashlib and pycryptodome.
+`formal/Scheme/Spec.lean` at `28e21de` is run over Keccak-f[1600]; `evm/sphincs.py` is run on the hashes of hashlib and pycryptodome.
 `README.md` of this directory lists the properties.
 
 ## What was tested
@@ -94,5 +94,5 @@ Each fault was put in alone, the checks run, and the fault taken out.
 
 ## What was not found upstream
 
-The issues and pull requests of `ethereum/lean-sphincs` up to #68 were read on 2026-12-10.
+The issues and pull requests of `ethereum/lean-sphincs` up to #71 were read on 2026-12-11.
 Pull request #58 added a vector at a counter that is not the least; nothing there is about the randomizer.
