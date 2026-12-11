@@ -50,6 +50,13 @@ def renamed (oracle : Oracle) (files : List Tracked) : Property IO := propertyM 
   pure do
     (← oracle.ask ["rename", file.path, file.path ++ ".lean"]) === "changed"
 
+/-- An empty source added next to a source. -/
+def emptyAdded (oracle : Oracle) (files : List Tracked) : Property IO := propertyM do
+  let file ← forAllWith (·.path) (Gen.element files)
+  pure do
+    let stem := String.ofList (file.path.toList.take (file.path.length - ".lean".length))
+    (← oracle.ask ["add", stem ++ "Added.lean"]) === "changed"
+
 end GateProperty
 
 open GateProperty in
@@ -72,6 +79,7 @@ def main (args : List String) : IO UInt32 := do
   let found ← checkGroup "gate, findings" [
     ("a bit of the build's configuration changes the record", (flipped oracle config).withTests cases),
     ("a line moved from a source to the next changes the record", (moved oracle count).withTests cases),
-    ("a source renamed changes the record", (renamed oracle sources).withTests cases)]
+    ("a source renamed changes the record", (renamed oracle sources).withTests cases),
+    ("an empty source added changes the record", (emptyAdded oracle sources).withTests cases)]
     select (mustFail := true)
   pure (if ok && found then 0 else 1)
