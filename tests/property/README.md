@@ -53,6 +53,7 @@ A long run is 200 cases of `spec-property`, 300 of `hash-property` and of `evm-p
 
 A property that found something is kept in a group of findings that must fail, so that a run shows the counterexample.
 The driver fails when such a property passes: the finding is gone, and the property moves to the passing group.
+The two properties of finding 1 moved so when upstream fixed it.
 
 ## Drivers
 
@@ -60,11 +61,11 @@ The driver fails when such a property passes: the finding is gone, and the prope
 | --- | --- | --- |
 | `hash-property` | `Scheme/Keccak.lean` and `Scheme/Shake.lean` to hashlib, pycryptodome and FIPS 202; the pure sponge of `sphincs.py` to the same | 7 s |
 | `spec-property` | every function of `Scheme/Spec.lean`, the signer whole, to `sphincs.py`; the calls of the permutation to `scripts/scheme.py` | 5 min 34 s |
-| `evm-property` | the verifier's answer, its KECCAK256 inputs and its gas to the specification's verifier, to `sphincs.py` and to `evm/gas.json`; the three verifiers to a model of what was signed | 2 min 15 s |
+| `evm-property` | the verifier's answer, its KECCAK256 inputs and its gas to the specification's verifier, to `sphincs.py` and to `evm/gas.json`; the three verifiers to a model of what was signed | 3 min 57 s |
 | `gate-property` | the record of `scripts/check.py --built` to a change of one file | 10 s |
 
 The times are of one run on a machine of 32 threads; a driver uses one of them, and its oracle another.
-With `MADHOUSE=1` the EVM driver takes 11 minutes more at 100 cases: a random sequence is 1 to 12 commands, and each asks the three verifiers.
+With `MADHOUSE=1` the EVM driver takes 13 minutes more at 100 cases: a random sequence is 1 to 12 commands, and each asks the three verifiers.
 
 `LEANSPHINCS_VERIFIER_RUNTIME=<file> lake exe evm-property` runs another runtime bytecode with the same interface in the verifier's place, without the gas.
 It was run that way on the Geas verifier of pull request #26: see `findings/evm.md`.
@@ -120,10 +121,12 @@ One property draws a key, a message, a change and an encoding, and asks three ve
 - The encodings: the one of `abi.encodeCall`; a byte that must be zero set; bytes between the head and the signature; bytes after it; less padding; a byte of the padding set; another length word; another offset word, into the head or past the end; call data cut short; another selector.
 
 The verifier must answer as the specification answers on what the call data holds, and revert exactly when the ABI decoder of Solidity does.
-Every input of a KECCAK256 that it runs must be an input of the specification's Keccak-256, in order.
-On a signature whose digit sums are right, its gas is the model of `evm/gas.json` to the unit, and under its bound.
+The inputs of the KECCAK256 instructions that it runs must be the inputs of the specification's Keccak-256, in order, and no other.
+No call may use more gas than the bound of `evm/gas.json`; on a signature whose digit sums are right, the gas is its model to the unit.
 
 A second property signs for the key whose root differs in one bit: the signature reaches the root of the key, and only the comparison of the 144 bits refuses it.
+
+Two more flip one bit of the counter of the top layer of a signature, where a refused call cost the most, and hold the call to the bound and to the 812 hashes of a verification. They are the properties of finding 1.
 
 The scenario (`Property/Evm/Game.lean`) keeps a state: the signatures that keys have made, and for each one-time key the signatures it made.
 A one-time key can sign the same value at more than one counter, and each of those fits any signature that passes through its place.
@@ -144,7 +147,7 @@ The driver changes one file in a copy of the repository and requires the record 
 
 | | Finding | Where |
 | --- | --- | --- |
-| 1 | A refused call can use more gas, and run more hashes, than the bound that `README.md`, `evm/gas.json` and `scripts/scheme.py` give as the worst case. Upstream pull request #67, of the same day, fixes it. | `findings/evm.md` |
+| 1 | A refused call could use more gas, and run more hashes, than the bound that `README.md`, `evm/gas.json` and `scripts/scheme.py` gave as the worst case. Fixed upstream by pull request #67, of the same day; its two properties pass since. | `findings/evm.md` |
 | 2 | The Foundry test never varies the encoding of a call: three verifiers that read it wrongly pass all 35 tests. | `findings/evm.md` |
 | 3 | No vector takes the first randomizer, and none is of the automated profile: a signer that skips the first passes every check. | `findings/spec.md` |
 | 4 | `formal/BUILT` does not cover the lakefile, the toolchain or the manifest. | `findings/gate.md` |
@@ -161,7 +164,7 @@ A fault was put in alone, the drivers run, and the fault taken out: 7 in `evm/sp
 | --- | --- | --- | --- |
 | `evm/sphincs.py` | 7 | 1, and 5 more once the vectors are written again | none |
 | `formal/Scheme/Spec.lean` | 9 | not run: the tests of `formal/` are part of the long build | none |
-| `evm/src/LeanSphincs.sol` | 10, and the fix of finding 1 | 3 | none |
+| `evm/src/LeanSphincs.sol` | 11 | 4 | none |
 
 Three faults passed a first run, and each changed a generator:
 
@@ -175,7 +178,7 @@ A fault that a driver misses says where its generator does not reach. The labels
 
 - `python3 formal/scripts/certificates.py regen` writes every certificate file again byte for byte, as `formal/README.md` says (16 jobs, 1 min 19 s).
 - The 390,040 gas of the README's calldata floor is `12,000 + 3,000 + 64 * 5,860`, with the figures of EIP-2780 and EIP-7976.
-- The Geas verifier of pull request #26 and the verifier of pull request #67, each in the place of the generated one: `findings/evm.md`.
+- The Geas verifier of pull request #26, in the place of the generated one: `findings/evm.md`.
 
 ## Layout
 

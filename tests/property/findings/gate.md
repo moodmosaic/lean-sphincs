@@ -65,5 +65,5 @@ The record is the only such statement in the repository, though, and `README.md`
 
 ## What was not found upstream
 
-The issues and pull requests of `ethereum/lean-sphincs` up to #68 were read on 2026-12-10.
+The issues and pull requests of `ethereum/lean-sphincs` up to #71 were read on 2026-12-11.
 Issue #12 ("Three sources of truth") and pull request #37 are about what the check files state, not about what the record covers.
