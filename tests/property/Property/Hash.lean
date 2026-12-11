@@ -212,6 +212,6 @@ def main (args : List String) : IO UInt32 := do
     ("a rotation of a lane", (rotation.withTests cases).lift),
     ("the bytes of a lane", (laneBytes.withTests cases).lift),
     ("sphincs.py: its pure sponge is Keccak-256 and SHAKE256",
-      ((pythonSponge oracle).withTests (max 5 (cases / 4))).withCoverFrom long),
+      ((pythonSponge oracle).withTests cases).withCoverFrom long),
     ("sphincs.py: its Keccak-f[1600]", (pythonKeccakF oracle).withTests cases)] select
   pure (if ok then 0 else 1)
