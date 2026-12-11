@@ -13,6 +13,8 @@
 #     wotspk <P> <S> <layer> <tree> <leaf>
 #     counter <P> <layer> <tree> <leaf> <M> <attempts> <c>
 #     counterofsum <P> <layer> <tree> <leaf> <M> <total> <attempts>
+#     wotscounter <P> <S> <layer> <tree> <leaf> <M> <attempts>
+#                                                   The counter of `sphincs.wots_sign`, stopped at that number.
 #     wotssign <P> <S> <layer> <tree> <leaf> <M>
 #     wotspkfromsig <P> <layer> <tree> <leaf> <M> <sig>
 #     forssign <P> <S> <tree> <leaf> <indices>      `<key> <sig>`
@@ -29,6 +31,7 @@
 #     sign <S> <b> <m>
 #     resign <S> <b> <m> <sig> <layer> <total>      The signature, a layer signed again at that digit sum.
 #     signlength <P> <prf> <root> <m>               `refused` or `signed`: `sphincs.sign` on a message of any length.
+#                                                   It refuses with `None`.
 #     signnumbered <P> <prf> <root> <b> <m>         A signature of a key whose top nodes are numbered.
 #     verify <pk> <m> <sig>
 #     model                                         The numbers of scripts/scheme.py, `name=value` each.
@@ -44,8 +47,9 @@
 # A node is `tree:<P>:<layer>:<tree>` or `fors:<P>:<tree>:<leaf>:<c>`.
 # An answer that the reference has none for is `none`.
 #
-# Where sphincs.py has no function of its own (the search of a counter from any start, the search of a randomizer,
-# one layer of the signer), the lines of `wots_sign` and `sign` are repeated here, as they stand there.
+# Where sphincs.py has no function of its own (the search of a counter from any start, one layer of the signer),
+# the lines of `wots_sign` and `sign` are repeated here, as they stand there.  Its own searches, of `wots_sign`
+# and of `randomizer`, stop at `sphincs.ATTEMPTS`, which they read at the call: `bounded` sets it for one.
 
 import os
 import re
@@ -102,14 +106,14 @@ def counter_of_sum(P, layer, tree, leaf, M, total, attempts):
     return None
 
 
-def randomizer(P, root, b, m, attempts, R0):
-    """The first randomizer from `R0` on whose top leaf is kept, in `attempts` tries: the search of `sign`."""
-    for i in range(attempts):
-        R = ((R0 + i) % 2 ** (8 * N)).to_bytes(N, "big")
-        index, indices = sphincs.digest(R, P, root, m)
-        if sphincs.position(index, 2)[1] < 2**b:
-            return R, index, indices
-    return None
+def bounded(attempts, search, *arguments):
+    """A function of sphincs.py, its searches stopped at `attempts` tries."""
+    saved = sphincs.ATTEMPTS
+    sphincs.ATTEMPTS = attempts
+    try:
+        return search(*arguments)
+    finally:
+        sphincs.ATTEMPTS = saved
 
 
 class AnyLevel:
@@ -159,11 +163,8 @@ def sign_numbered(P, prf, root, b, m):
 
 def sign_length(P, prf, root, m):
     """Whether `sphincs.sign` refuses a message, for a key by hand that keeps every top leaf."""
-    try:
-        sphincs.sign((bytes(32), P, prf, root, LAYERS[2], [AnyLevel()] * LAYERS[2], []), m)
-    except AssertionError:
-        return "refused"
-    return "signed"
+    sig = sphincs.sign((bytes(32), P, prf, root, LAYERS[2], [AnyLevel()] * LAYERS[2], []), m)
+    return "refused" if sig is None else "signed"
 
 
 class Derived(Exception):
@@ -173,7 +174,7 @@ class Derived(Exception):
 def derive(S, b):
     """`P` and `prf` of `sphincs.keygen` as it stands, which is stopped at its first one-time key; or `refused`.
 
-    `key` below makes keys of any height around the assertion of `keygen`; this runs the assertion."""
+    `key` below makes keys of any height around the checks of `keygen`; this runs them."""
     reads = []
     shake256, wots_pk = sphincs.shake256, sphincs.wots_pk
 
@@ -187,7 +188,7 @@ def derive(S, b):
     sphincs.shake256, sphincs.wots_pk = read, stop
     try:
         sphincs.keygen(S, b)
-    except AssertionError:
+    except ValueError:
         return "refused"
     except Derived:
         pass
@@ -271,6 +272,10 @@ def answer(words):
         case ["counterofsum", P, layer, tree, leaf, M, total, attempts]:
             found = counter_of_sum(unhex(P), int(layer), int(tree), int(leaf), unhex(M), int(total), int(attempts))
             return "none" if found is None else str(found)
+        case ["wotscounter", P, S, layer, tree, leaf, M, attempts]:
+            place = unhex(P), unhex(S), int(layer), int(tree), int(leaf), unhex(M)
+            sig = bounded(int(attempts), sphincs.wots_sign, *place)
+            return "none" if sig is None else str(int.from_bytes(sig[:4], "big"))
         case ["wotssign", P, S, layer, tree, leaf, M]:
             return tohex(sphincs.wots_sign(unhex(P), unhex(S), int(layer), int(tree), int(leaf), unhex(M)))
         case ["wotspkfromsig", P, layer, tree, leaf, M, sig]:
@@ -293,7 +298,7 @@ def answer(words):
             pk, (_, _, prf, _, _, kept, surrogates) = key(unhex(S), int(b))
             return "\t".join([tohex(pk), tohex(prf), ";".join(strings(level) for level in kept), strings(surrogates)])
         case ["randomizer", P, root, b, m, attempts, R]:
-            found = randomizer(unhex(P), unhex(root), int(b), unhex(m), int(attempts), int(R))
+            found = bounded(int(attempts), sphincs.randomizer, unhex(P), unhex(root), int(b), unhex(m), int(R))
             if found is None:
                 return "none"
             return f"{tohex(found[0])}\t{found[1]}\t{numbers(found[2])}"

@@ -21,7 +21,7 @@ KEYS = {}
 
 
 def keygen(seed, b):
-    """`sphincs.keygen` at any `b`: its assertion names the two profiles, and reads the names at the call."""
+    """`sphincs.keygen` at any `b`: its check names the two profiles, and reads the names at the call."""
     saved = sphincs.STANDARD
     sphincs.STANDARD = b
     try:
