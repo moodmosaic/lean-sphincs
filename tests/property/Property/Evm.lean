@@ -251,6 +251,250 @@ def digitSum (oracle : Oracle) : Property IO := propertyM do
     cover 4 "the sum is next to the target" (plain + 1 = T || plain = T + 1)
     (← oracle.ask ["digitsum", hex code]) === s!"{plain}\t{plain}"
 
+/-- A call that is not static and carries `value` wei. -/
+def callWithValue (oracle : Oracle) (calldata : List UInt8) (value : Nat) : TestT IO Result := do
+  let answer ← oracle.ask ["callvalue", hex calldata, toString value]
+  match answer.splitOn "\t" with
+  | [status, output, gas, inputs] =>
+    match unhex? output, gas.toNat?, parseInputs inputs with
+    | some output, some gas, some inputs => pure ⟨status, output, gas, inputs⟩
+    | _, _, _ => failWith s!"the oracle answered {answer.take 200}"
+  | _ => failWith s!"the oracle answered {answer.take 200}"
+
+/-- Bytes that must be zero, set in more than one place: among the 14 after `P`, the 14 after the root and the 28
+after the end of `m`.  An edit is a distance from the first of those bytes, and a value that is not zero. -/
+inductive Dirty where
+  /-- The same bytes after `P` and after the end of `m`, at the same distances.  The verifier shifts both words to
+  their first such byte and refuses when either is not zero: with an exclusive or in the place of its `or`, these
+  cancel. -/
+  | paired (edits : List (Nat × UInt8))
+  | afterP (edits : List (Nat × UInt8))
+  | afterRoot (edits : List (Nat × UInt8))
+  | afterM (edits : List (Nat × UInt8))
+  /-- One byte after each of the three. -/
+  | each (p root m : Nat × UInt8)
+  deriving Repr
+
+def genDirty : Gen Dirty := do
+  let value := Gen.integral (.constant 1 255)
+  let low14 := Prod.mk <$> Gen.nat (.constant 0 13) <*> value
+  let low28 := Prod.mk <$> Gen.nat (.constant 0 27) <*> value
+  Gen.frequency [
+    (3, .paired <$> Gen.list (.constant 1 4) low14),
+    (2, .afterP <$> Gen.list (.constant 1 4) low14),
+    (2, .afterRoot <$> Gen.list (.constant 1 4) low14),
+    (2, .afterM <$> Gen.list (.constant 1 4) low28),
+    (2, .each <$> low14 <*> low14 <*> low28)]
+
+/-- The call data with those bytes set: `P` is the word at byte 4, the root at 36, `m1` at 100. -/
+def setDirty (calldata : List UInt8) : Dirty → List UInt8
+  | .paired edits => put (4 + N) edits (put (100 + 4) edits calldata)
+  | .afterP edits => put (4 + N) edits calldata
+  | .afterRoot edits => put (36 + N) edits calldata
+  | .afterM edits => put (100 + 4) edits calldata
+  | .each p root m => put (4 + N) [p] (put (36 + N) [root] (put (100 + 4) [m] calldata))
+where
+  put (first : Nat) (edits : List (Nat × UInt8)) (bytes : List UInt8) : List UInt8 :=
+    edits.foldl (fun bytes (k, value) => bytes.modify (first + k) fun _ => value) bytes
+
+/-- A signature of the key, with bytes that must be zero set in more than one place, is refused.  The fourth
+property sets one such byte in one field. -/
+def dirtyBytes (oracle : Oracle) (selector : List UInt8) (bound : Option Nat) : Property IO := propertyM do
+  let key ← forAll genKey
+  let m ← forAllWith hex genMessage
+  let dirty ← forAll genDirty
+  pure do
+    cover 8 "the same bytes after P and after m" (match dirty with | .paired _ => true | _ => false)
+    cover 4 "bytes after P" (match dirty with | .afterP _ => true | _ => false)
+    cover 4 "bytes after the root" (match dirty with | .afterRoot _ => true | _ => false)
+    cover 4 "bytes after m" (match dirty with | .afterM _ => true | _ => false)
+    cover 4 "a byte after each of the three" (match dirty with | .each .. => true | _ => false)
+    let (pk, sig) ← askTriple oracle ["sign", key.name, hex m]
+    let (lean, calls) := runLogged (verify pk m sig)
+    lean === true
+    let leanInputs ← hashInputs calls
+    let result ← callVerifier oracle (setDirty (encode selector ⟨pk, m, sig⟩ .canonical) dirty)
+    result.status === "ok"
+    result.output === word 0
+    ensure (result.inputs.length ≤ hashesToRoot)
+      s!"the call runs {result.inputs.length} hashes, and a verification is {hashesToRoot}"
+    -- `evm/gen.py` says of its verifier that none of these bytes enters a hash.  Another verifier may hash them
+    -- and refuse at the end, as the Geas verifier of pull request #26 does.
+    if let some bound := bound then
+      ensure (result.gas + callOverhead ≤ bound)
+        s!"the call uses {result.gas + callOverhead} gas, and the bound is {bound}"
+      ensure (result.inputs == leanInputs)
+        s!"the verifier hashes other inputs than the specification: its {result.inputs.length} against \
+          {leanInputs.length}"
+
+/-- Where the search of a counter starts: at `2^16` or more, and far enough below `2^32` to find one. -/
+def genHighStart : Gen Nat :=
+  Gen.choice [
+    pure 0xfedcba98,
+    (0x01000000 + ·) <$> Gen.nat (.constant 0 0x00ff0000),
+    (0x00010000 + ·) <$> Gen.nat (.constant 0 0x00fe0000),
+    (0xffff0000 + ·) <$> Gen.nat (.constant 0 0xe000),
+    Gen.nat (.constant 0x00010000 0xffffe000)]
+
+/-- Whether the four bytes of a counter are distinct and not 0, as those of the vector of pull request #73. -/
+def distinctBytes : List UInt8 → Bool
+  | [a, b, c, d] => a != 0 && b != 0 && c != 0 && d != 0 && a != b && a != c && a != d && b != c && b != d && c != d
+  | _ => false
+
+/-- A layer of a signature signed again at the first counter from `2^16` on whose digits sum to the target: the
+verifier accepts it, at the hashes of the specification and the gas of the model.  A signer's counter is a few
+hundred, so no other signature that is accepted has a high byte of a counter set. -/
+def highCounter (oracle : Oracle) (selector : List UInt8) (bound : Option Nat) : Property IO := propertyM do
+  let key ← forAll genKey
+  let m ← forAllWith hex genMessage
+  let layer ← forAll (Gen.nat (.constant 0 2))
+  let start ← forAll genHighStart
+  pure do
+    let (pk, signed) ← askTriple oracle ["sign", key.name, hex m]
+    let sig ← oracle.askBytes ["resignfrom", key.name, hex m, hex signed, toString layer, toString start]
+    let counter := (sig.drop (layerStart layer)).take 4
+    annotate s!"the counter of layer {layer} is {hex counter}"
+    for l in List.range 3 do
+      cover 12 s!"the counter of layer {l}" (layer = l)
+    cover 20 "the top bit of the counter is set" ((counter.getD 0 0).toNat ≥ 0x80)
+    cover 15 "the four bytes of the counter are distinct and not 0" (distinctBytes counter)
+    ensure (toNat counter ≥ 2 ^ 16) s!"the counter {hex counter} is below 2^16"
+    let (lean, calls) := runLogged (verify pk m sig)
+    let leanInputs ← hashInputs calls
+    lean === true
+    ((← oracle.ask ["verify", hex pk, hex m, hex sig]).splitOn "\t").head? === some "true"
+    let result ← callVerifier oracle (encode selector ⟨pk, m, sig⟩ .canonical)
+    result.status === "ok"
+    result.output === word 1
+    ensure (result.inputs == leanInputs)
+      s!"the verifier hashes other inputs than the specification: its {result.inputs.length} against \
+        {leanInputs.length}"
+    if let some bound := bound then
+      ensure (result.gas + callOverhead ≤ bound)
+        s!"the call uses {result.gas + callOverhead} gas, and the bound is {bound}"
+      toString (result.gas + callOverhead) === (← oracle.ask ["model", hex pk, hex m, hex sig])
+
+/-- A signature of the key behind 96 to 2,079 bytes, so that the offset word is 256 or more, with its padding or
+without: the verifier accepts it.  The fourth property puts at most 80 bytes there. -/
+def farOffset (oracle : Oracle) (selector : List UInt8) (bound : Option Nat) : Property IO := propertyM do
+  let key ← forAll genKey
+  let m ← forAllWith hex genMessage
+  let words ← forAll (Gen.nat (.constant 3 64))
+  let more ← forAll (Gen.frequency [(1, pure 0), (1, Gen.nat (.constant 1 31))])
+  let fill ← forAll genByte
+  let padded ← forAll Gen.bool
+  pure do
+    cover 25 "the offset is a multiple of 32" (more = 0)
+    cover 25 "the offset is not a multiple of 32" (more ≠ 0)
+    cover 25 "no padding after the signature" (!padded)
+    let (pk, sig) ← askTriple oracle ["sign", key.name, hex m]
+    let (lean, calls) := runLogged (verify pk m sig)
+    lean === true
+    let leanInputs ← hashInputs calls
+    let calldata := encode selector ⟨pk, m, sig⟩ (.gap (List.replicate (32 * words + more) fill))
+    let padding := (32 - sig.length % 32) % 32
+    let result ← callVerifier oracle (if padded then calldata else calldata.take (calldata.length - padding))
+    result.status === "ok"
+    result.output === word 1
+    ensure (result.inputs == leanInputs)
+      s!"the verifier hashes other inputs than the specification: its {result.inputs.length} against \
+        {leanInputs.length}"
+    if let some bound := bound then
+      ensure (result.gas + callOverhead ≤ bound)
+        s!"the call uses {result.gas + callOverhead} gas, and the bound is {bound}"
+
+/-- A byte of the selector whose eight bits are flipped one at a time, or wei sent with the call. -/
+inductive Entry where
+  | selectorByte (index : Nat)
+  | value (wei : Nat)
+  deriving Repr
+
+def genEntry : Gen Entry :=
+  Gen.frequency [
+    (4, .selectorByte <$> Gen.nat (.constant 0 3)),
+    (3, .value <$> Gen.choice [pure 1, pure (10 ^ 18), Gen.nat (.exponential 2 (2 ^ 64 - 1))])]
+
+/-- A valid call reverts with one bit of its selector flipped, and with any value.  The fourth property draws
+whole selectors, and calls statically. -/
+def entry (oracle : Oracle) (calldata : List UInt8) : Property IO := propertyM do
+  let entry ← forAll genEntry
+  pure do
+    let index := match entry with
+      | .selectorByte index => some index
+      | .value _ => none
+    for i in List.range 4 do
+      cover 5 s!"the bits of byte {i} of the selector" (index = some i)
+    cover 15 "a call with value" index.isNone
+    match entry with
+    | .selectorByte index =>
+      for bit in List.range 8 do
+        annotate s!"bit {bit} of byte {index} of the selector"
+        (← callVerifier oracle (flipBit calldata index bit)).status === "revert"
+    | .value wei =>
+      classify "a call with 1 wei" (wei = 1)
+      (← callWithValue oracle calldata wei).status === "revert"
+
+/-- A code of 36 digits whose sum the verifier must refuse or take: the target less 256 or 128, which a sum kept
+in one byte would take for it; next to the target; the target; every digit 0 or every digit 15; any.  And any
+112 bits after it. -/
+def genVerifierCode : Gen (List UInt8) := do
+  let any := Gen.list (.singleton V) (Gen.nat (.constant 0 15))
+  let digits ← Gen.frequency [
+    (2, toSum <$> any <*> pure (T - 256)),
+    (1, toSum <$> any <*> pure (T - 128)),
+    (2, toSum <$> any <*> Gen.element [T - 1, T + 1]),
+    (2, toSum <$> any <*> pure T),
+    (2, (List.replicate V ·) <$> Gen.element [0, 15]),
+    (2, any)]
+  let rest ← Gen.choice [genBytesN 14, pure (List.replicate 14 0), pure (List.replicate 14 0xFF)]
+  pure (((List.range (V / 2)).map fun i => (16 * digits.getD (2 * i) 0 + digits.getD (2 * i + 1) 0).toUInt8) ++ rest)
+
+/-- The digit sum of the verifier itself.  `digitSum` above runs the Python twin of the Yul that `evm/gen.py`
+writes, and no signature has a sum far from the target.  Here the oracle gives the verifier a code in the place
+of the encoding hash of the bottom layer: it goes on to the chains when the digits sum to the target, and else
+refuses there, after 179 hashes and at the gas that `evm/gas.json` records for a refusal at that layer. -/
+def verifierDigitSum (oracle : Oracle) (calldata : List UInt8) (refusedGas : Option Nat) : Property IO :=
+  propertyM do
+  let code ← forAllWith hex genVerifierCode
+  pure do
+    let h := toNat code
+    let plain := ((List.range V).map fun i => h / 2 ^ (256 - 4 * (i + 1)) % 16).sum
+    cover 8 "the sum is the target less 256" (plain + 256 = T)
+    cover 8 "the sum is next to the target" (plain + 1 = T || plain = T + 1)
+    cover 8 "the sum is the target" (plain = T)
+    cover 4 "every digit is 0, or every digit is 15" (plain = 0 || plain = 15 * V)
+    cover 15 "the 112 bits after the code are set" ((code.drop 18).all (· == 0xFF))
+    let answer ← oracle.ask ["codecall", hex calldata, hex code]
+    match answer.splitOn "\t" with
+    | [status, output, gas, hashes] =>
+      match unhex? output, gas.toNat?, hashes.toNat? with
+      | some output, some gas, some hashes =>
+        status === "ok"
+        if plain = T then
+          ensure (hashes > hashesToLayer 0) s!"a code of sum {T} is refused after {hashes} hashes"
+        else
+          output === word 0
+          hashes === hashesToLayer 0
+          if let some refusedGas := refusedGas then
+            gas + callOverhead === refusedGas
+      | _, _, _ => failWith s!"the oracle answered {answer.take 200}"
+    | _ => failWith s!"the oracle answered {answer.take 200}"
+
+/-- The figures of `evm/gas.json` that no other property reads: the parameters, the sizes, the hashes, the zero
+bytes of each vector, and the order of its sample and of its refused calls under the bound. -/
+def gasFigures (oracle : Oracle) : Property IO := propertyM do
+  pure do
+    let answer ← oracle.ask ["gasjson"]
+    let pairs := (answer.splitOn "\t").map (·.splitOn "=")
+    ensure (pairs.length ≥ 8) s!"the oracle answered {answer}"
+    for pair in pairs do
+      match pair with
+      | ["refused", _] => pure ()
+      | [name, ok] =>
+        annotate s!"evm/gas.json: {name}"
+        ok === "1"
+      | _ => failWith s!"the oracle answered {answer}"
+
 end EvmProperty
 
 open EvmProperty in
@@ -262,30 +506,68 @@ def main (args : List String) : IO UInt32 := do
     | throw (IO.userError "the oracle gave no selector")
   let some bound := ((← oracle.askIO ["bound"]).splitOn "\t").getLast?.bind String.toNat?
     | throw (IO.userError "the oracle gave no bound")
+  -- What `evm/gas.json` records for a call refused at the digit sum of the bottom layer.
+  let some refusedGas := ((← oracle.askIO ["gasjson"]).splitOn "\t").findSome? fun pair =>
+      match pair.splitOn "=" with
+      | ["refused", gas] => gas.toNat?
+      | _ => none
+    | throw (IO.userError "the oracle gave no gas of a refused call")
+  -- A valid call: the first vector of the Foundry test.
+  let some valid := (match (← oracle.askIO ["vector", "0"]).splitOn "\t" with
+      | [_, pk, m, sig, _] => (fun pk m sig => encode selector ⟨pk, m, sig⟩ .canonical) <$>
+          unhex? pk <*> unhex? m <*> unhex? sig
+      | _ => none)
+    | throw (IO.userError "the oracle gave no vector")
   -- Another bytecode in the verifier's place has the same answers, and a gas of its own.
   let mode ← Mode.fromEnv
   -- A shrink of these signs and calls again, half a second each: a hundred are enough to read a failure.
   let slow := 100
+  -- The number of cases from which a run is asked the share of each kind.  `withCoverFrom` counts the tests of
+  -- its own property, so one that runs a quarter of the cases is asked from the tests it runs at that number.
+  let long := 300
+  let quarterOf (cases : Nat) : Nat := max 25 (cases / 4)
+  let quarter := quarterOf cases
   let game := ("what the keys have signed is what the three verifiers take", signed mode ⟨oracle, selector⟩ cases)
   if (← IO.getEnv "LEANSPHINCS_VERIFIER_RUNTIME").isSome then
     let ok ← checkGroup "evm, another bytecode" [
       ("the vectors of the Foundry test", (vectors oracle selector false).withTests 1),
+      ("the digit sum of the verifier, on a code in the place of a hash",
+        ((verifierDigitSum oracle valid none).withTests cases).withCoverFrom long),
+      ("a selector one bit away, and a call with value, revert",
+        ((entry oracle valid).withTests cases).withCoverFrom long),
       ("the verifier answers as the specification, hash by hash",
-        (((answersAsSpec oracle selector none).withTests cases).withCoverFrom 300).withShrinks slow),
+        (((answersAsSpec oracle selector none).withTests cases).withCoverFrom long).withShrinks slow),
+      ("bytes that must be zero, set in more than one place, are refused",
+        (((dirtyBytes oracle selector none).withTests quarter).withCoverFrom (quarterOf long)).withShrinks slow),
+      ("a signature at a counter of 2^16 or more is accepted",
+        (((highCounter oracle selector none).withTests quarter).withCoverFrom (quarterOf long)).withShrinks slow),
+      ("a signature at an offset of 256 or more is accepted",
+        (((farOffset oracle selector none).withTests quarter).withCoverFrom (quarterOf long)).withShrinks slow),
       ("a root one bit from the key's is refused",
-        (((rootCompared oracle selector).withTests cases).withCoverFrom 300).withShrinks slow),
+        (((rootCompared oracle selector).withTests cases).withCoverFrom long).withShrinks slow),
       ("a refused call runs no more hashes than a verification",
         ((refusedWithinHashCount oracle selector).withTests cases).withShrinks slow),
       game] select
-    return (if ok then 0 else 1)
+    return if ok then 0 else 1
   let ok ← checkGroup "evm" [
     ("the vectors of the Foundry test, and their gas", (vectors oracle selector true).withTests 1),
     ("the worst case of the gas model is the recorded bound", (gasBound oracle).withTests 1),
+    ("the other figures of evm/gas.json are those of the scheme and of the vectors", (gasFigures oracle).withTests 1),
     ("the digit sum in lanes", (digitSum oracle).withTests (10 * cases)),
+    ("the digit sum of the verifier, on a code in the place of a hash",
+      ((verifierDigitSum oracle valid (some refusedGas)).withTests cases).withCoverFrom long),
+    ("a selector one bit away, and a call with value, revert",
+      ((entry oracle valid).withTests cases).withCoverFrom long),
     ("the verifier answers as the specification, hash by hash",
-      (((answersAsSpec oracle selector (some bound)).withTests cases).withCoverFrom 300).withShrinks slow),
+      (((answersAsSpec oracle selector (some bound)).withTests cases).withCoverFrom long).withShrinks slow),
+    ("bytes that must be zero, set in more than one place, are refused",
+      (((dirtyBytes oracle selector (some bound)).withTests quarter).withCoverFrom (quarterOf long)).withShrinks slow),
+    ("a signature at a counter of 2^16 or more is accepted",
+      (((highCounter oracle selector (some bound)).withTests quarter).withCoverFrom (quarterOf long)).withShrinks slow),
+    ("a signature at an offset of 256 or more is accepted",
+      (((farOffset oracle selector (some bound)).withTests quarter).withCoverFrom (quarterOf long)).withShrinks slow),
     ("a root one bit from the key's is refused",
-      (((rootCompared oracle selector).withTests cases).withCoverFrom 300).withShrinks slow),
+      (((rootCompared oracle selector).withTests cases).withCoverFrom long).withShrinks slow),
     -- These two failed at `1758c48`: finding 1 of findings/evm.md.
     ("a refused call uses no more gas than the recorded bound",
       ((refusedWithinGasBound oracle selector bound).withTests cases).withShrinks slow),
