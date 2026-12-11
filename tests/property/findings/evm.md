@@ -161,6 +161,8 @@ On `28e21de` the suite says:
 
 ### 2. The Foundry test does not vary the encoding of a call
 
+Fixed upstream. Pull request #72 was merged on 2026-12-11 as `f3b25a4`: each valid vector of the Foundry test is now also sent with the signature 32 bytes further on, with a padding byte set, and with a byte after the padding. This section describes the test before it, at `2996a48`, which this branch is on.
+
 `evm/test/LeanSphincs.t.sol` calls the verifier with `abi.encodeCall`, and then flips every bit of the four words of the key and the message, a bit of every byte of the signature, and every bit of each counter; it sets the bytes that must be zero, and declares or encodes a signature one byte shorter or longer.
 The offset word is always `0xa0`, the padding always 18 zero bytes, and nothing follows it.
 
@@ -176,7 +178,7 @@ The verifier of the repository does none of this: it reads the signature where t
 `evm/gen.py` says that "a key and a message have one encoding" and that "bad calldata reverts"; it does not say which of these three calls is bad call data, and the tests take either answer.
 A test for each: a valid call with 32 bytes between the head and the signature and the offset `0xc0`; one with a padding byte set; one with a byte after the padding.
 The open pull request #26 has the first of the three for its Geas verifier, compared with this one (`test_geas_noncanonical_offset`); `main` has none.
-Pull request #72 adds the three to `check()` of `evm/gen.py`; with it each of the three verifiers fails the ten tests of valid signatures.
+Pull request #72 added the three to `check()` of `evm/gen.py`. On `f3b25a4` each of the three verifiers fails ten of the 36 tests, the ten of valid signatures.
 
 ## Seeded faults
 
