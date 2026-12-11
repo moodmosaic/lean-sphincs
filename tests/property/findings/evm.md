@@ -161,7 +161,7 @@ On `28e21de` the suite says:
 
 ### 2. The Foundry test does not vary the encoding of a call
 
-Fixed upstream. Pull request #72 was merged on 2026-12-11 as `f3b25a4`: each valid vector of the Foundry test is now also sent with the signature 32 bytes further on, with a padding byte set, and with a byte after the padding. This section describes the test before it, at `2996a48`, which this branch is on.
+Fixed upstream. Pull request #72 was merged on 2026-12-11 as `f3b25a4`: each valid vector of the Foundry test is now also sent with the signature 32 bytes further on, with a padding byte set, and with a byte after the padding. This section describes the test before it, at `2996a48`; this branch is past it.
 
 `evm/test/LeanSphincs.t.sol` calls the verifier with `abi.encodeCall`, and then flips every bit of the four words of the key and the message, a bit of every byte of the signature, and every bit of each counter; it sets the bytes that must be zero, and declares or encodes a signature one byte shorter or longer.
 The offset word is always `0xa0`, the padding always 18 zero bytes, and nothing follows it.
@@ -184,6 +184,7 @@ Pull request #72 added the three to `check()` of `evm/gen.py`. On `f3b25a4` each
 
 Each fault was put in `evm/src/LeanSphincs.sol` at `28e21de` alone, built with `forge`, and run in the verifier's place (`LEANSPHINCS_VERIFIER_RUNTIME`).
 The verifier is the same at `2996a48`, where the Foundry test has one vector more (pull request #73): the column of `forge test` is of that tree, and the two columns after it are of `28e21de`, but for V12.
+This branch is on `e9adf0e`, where the verifier is the same and the Foundry test makes each valid call in three more encodings (pull request #72): since then V1, V10 and V11 fail ten of the 36 tests each. The other rows were not run again there.
 
 | | Fault | `forge test` | `evm-property`, 100 cases | The scenario, 15 random sequences |
 | --- | --- | --- | --- | --- |
