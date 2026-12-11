@@ -6,6 +6,7 @@
 #     move <i>                        `changed` or `same`: the record with the last line of source i moved to the
 #                                     start of source i + 1.
 #     rename <path> <new path>        `changed` or `same`: the record with a file renamed.
+#     add <path>                      `changed` or `same`: the record with an empty file added.
 #
 # The record is what `python3 scripts/check.py --built` writes to formal/BUILT.
 # The copy is made once, in a temporary directory, and every change is undone after its record is taken.
@@ -91,6 +92,11 @@ def answer(words):
         case ["rename", path, new]:
             path, new = os.path.join(COPY, path), os.path.join(COPY, new)
             return changed(lambda: os.rename(path, new), lambda: os.rename(new, path))
+        case ["add", path]:
+            path = os.path.join(COPY, path)
+            if os.path.exists(path):
+                return "error the file exists"
+            return changed(lambda: open(path, "wb").close(), lambda: os.remove(path))
     return "error unknown command"
 
 
