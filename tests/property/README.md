@@ -46,10 +46,11 @@ lake exe slow-property                                       # one key of the st
 | ------------------------------ | --------------------------------------------------------- |
 | `HEDGEHOG_ONLY`                | run the properties whose names hold one of these parts    |
 | `HEDGEHOG_RECHECK`             | run again the one case that a failure report names        |
+| `HEDGEHOG_SHRINK_TRIES`        | the shrinks a failing property may try, 0 for none        |
 | `MADHOUSE=1`                   | run the scenario of `evm-property` as random sequences    |
 | `LEANSPHINCS_VERIFIER_RUNTIME` | a file of runtime bytecode to run in the verifier's place |
 
-A report gives the share of each kind of case. The minimums of those shares are asked from 300 cases on: 200 of `spec-property`, 100 sequences of the scenario. A property that runs a part of the cases is asked from the tests it runs at that number.
+A report gives the share of each kind of case. The minimums of those shares are asked from 300 cases on: 200 of `spec-property`, 100 sequences of the scenario. A property that runs a part of the cases is asked from the tests it runs at that number. A shorter run prints the number: "at least 3%, asked from 300 tests".
 
 ## Findings
 
