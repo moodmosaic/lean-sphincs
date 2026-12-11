@@ -46,3 +46,8 @@ root = "Property.Evm"
 [[lean_exe]]
 name = "gate-property"
 root = "Property.Gate"
+
+# Two minutes a case.
+[[lean_exe]]
+name = "slow-property"
+root = "Property.Slow"
