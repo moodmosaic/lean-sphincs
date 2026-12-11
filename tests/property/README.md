@@ -7,10 +7,12 @@ A driver generates inputs, runs the Lean specification over Keccak-f[1600], and 
 
 | Driver          | Holds                                                   | To                                                  | 100 cases  |
 | --------------- | ------------------------------------------------------- | --------------------------------------------------- | ---------- |
-| `hash-property` | `Scheme/Keccak.lean`, `Scheme/Shake.lean`               | hashlib, pycryptodome, FIPS 202                     | 7 s        |
-| `spec-property` | each function of `Scheme/Spec.lean`, and its signer     | `evm/sphincs.py`; `scripts/scheme.py` for the costs | 5 min 34 s |
-| `evm-property`  | the answer, the hash inputs and the gas of the verifier | `Spec.verify`, `evm/sphincs.py`, `evm/gas.json`     | 3 min 57 s |
-| `gate-property` | the record `formal/BUILT`                               | a change of one file of `formal/`                   | 10 s       |
+| `hash-property` | `Scheme/Keccak.lean`, `Scheme/Shake.lean`               | hashlib, pycryptodome, FIPS 202                     | 8 s        |
+| `spec-property` | each function of `Scheme/Spec.lean`, and its signer     | `evm/sphincs.py`; `scripts/scheme.py` for the costs | 6 min 20 s |
+| `evm-property`  | the answer, the hash inputs and the gas of the verifier | `Spec.verify`, `evm/sphincs.py`, `evm/gas.json`     | 4 min 14 s |
+| `gate-property` | the record `formal/BUILT`                               | a change of one file of `formal/`                   | 7 s        |
+
+`slow-property` runs the key generation and the signer of `Scheme/Spec.lean` at the standard profile, `b = 10`, against the same two: one case, 1 min 40 s.
 
 ## Start here
 
@@ -37,6 +39,7 @@ lake exe spec-property
 lake exe evm-property
 lake exe gate-property
 lake exe evm-property 300                                    # another number of cases
+lake exe slow-property                                       # one key of the standard profile, one signature
 ```
 
 | Variable                       | Effect                                                    |
@@ -46,7 +49,7 @@ lake exe evm-property 300                                    # another number of
 | `MADHOUSE=1`                   | run the scenario of `evm-property` as random sequences    |
 | `LEANSPHINCS_VERIFIER_RUNTIME` | a file of runtime bytecode to run in the verifier's place |
 
-A report gives the share of each kind of case. The minimums of those shares are asked from 300 cases on: 200 of `spec-property`, 100 sequences of the scenario.
+A report gives the share of each kind of case. The minimums of those shares are asked from 300 cases on: 200 of `spec-property`, 100 sequences of the scenario. A property that runs a part of the cases is asked from the tests it runs at that number.
 
 ## Findings
 
@@ -59,9 +62,9 @@ A report gives the share of each kind of case. The minimums of those shares are 
 | 5 | `formal/BUILT` is taken over the sources joined end to end, without their names               | stands                |
 
 Findings 4 and 5 are properties in a group that must fail: the driver fails when one passes. Findings 2 and 3 are each a seeded fault that the checks of the repository pass.
-Of 27 faults seeded in the signer, the specification and the verifier, the drivers catch each at 100 cases; [findings/](findings/) lists them.
+Of 44 faults seeded in the signer, the specification and the verifier, the drivers catch each at 100 cases; [findings/](findings/) lists them.
 No disagreement was found between the three on what a signature is.
 
 ## Not covered
 
-Key generation and signing at `b = 10` and `b = 18` in Lean, for their time. The searches of the signer past a few thousand attempts. `evm/gen.py` at other parameters. The proofs.
+Key generation and signing at `b = 18` in Lean, for their time; at `b = 10` they run in `slow-property`, one case in two minutes. The searches of the signer past a few thousand attempts. `evm/gen.py` at other parameters. The proofs.
