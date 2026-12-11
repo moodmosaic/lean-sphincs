@@ -15,8 +15,8 @@ Here the compiled verifier runs in the Python execution specs (`oracle/evm.py`),
 The inputs of every KECCAK256 that the verifier runs are compared with the Keccak-256 inputs of `Spec.verify`,
 so a byte that the verifier hashes and the specification does not is seen even when both refuse.
 
-The gas that the execution specs charge is held to the model and the bound of `evm/gas.json`, which Foundry
-measured.
+The gas that the execution specs charge is held to `evm/gas.json`, which Foundry measured: to its bound on every
+call, and to its model on every call that reaches the root.
 
 `Property/Evm/Game.lean` keeps what the keys have signed, and holds the three verifiers to it after each command.
 
@@ -86,6 +86,10 @@ def answersAsSpec (oracle : Oracle) (selector : List UInt8) (bound : Option Nat)
     -- The verifier on the call data.
     let calldata := encode selector triple encoding
     let result ← callVerifier oracle calldata
+    -- The bound is for any input: a call that reverts, and one refused before the root, are under it too.
+    if let some bound := bound then
+      ensure (result.gas + callOverhead ≤ bound)
+        s!"the call uses {result.gas + callOverhead} gas, and the bound is {bound}"
     match decode selector calldata with
     | none =>
       label "the decoder reverts"
@@ -108,21 +112,17 @@ def answersAsSpec (oracle : Oracle) (selector : List UInt8) (bound : Option Nat)
       cover 10 "the verifier accepts" (clean && lean)
       result.status === "ok"
       result.output === word (if clean && lean then 1 else 0)
-      -- The hashes: all of the specification's, in order; the verifier finishes the layer it refuses.
+      -- The hashes: those of the specification, in order, and no other.
       -- With a byte that must be zero set, only the refusal is promised.
       if !clean then pure ()
       else if sig.length = SIG then
-        ensure (leanInputs.length ≤ result.inputs.length &&
-            result.inputs.take leanInputs.length == leanInputs)
+        ensure (result.inputs == leanInputs)
           s!"the verifier hashes other inputs than the specification: its {result.inputs.length} against \
             {leanInputs.length}"
-        if leanInputs.length = hashesToRoot then
-          result.inputs.length === hashesToRoot
-          -- The digit sums are right, so the gas is the model's.
-          if let some bound := bound then
-            let model ← oracle.ask ["model", hex (P.take N ++ root.take N), hex (m0 ++ m1.take 4), hex sig]
-            toString (result.gas + callOverhead) === model
-            ensure (result.gas + callOverhead ≤ bound) s!"the call uses {result.gas + callOverhead} gas"
+        -- The digit sums are right, so the gas is the model's.
+        if leanInputs.length = hashesToRoot && bound.isSome then
+          let model ← oracle.ask ["model", hex (P.take N ++ root.take N), hex (m0 ++ m1.take 4), hex sig]
+          toString (result.gas + callOverhead) === model
       else
         result.inputs.length === 0
 
