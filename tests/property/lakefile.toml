@@ -13,11 +13,11 @@ autoImplicit = false
 name = "leansphincs"
 path = "../../formal"
 
-# lean-hedgehog v0.3.0.
+# lean-hedgehog v0.4.0.
 [[require]]
 name = "hedgehog"
 git = "https://github.com/hedgehogqa/lean-hedgehog"
-rev = "c02708fbdb383f29a2f943bba1e494f05777bc4f"
+rev = "5caf9df314755b81977caf17eee759d258cb9b06"
 
 # What every driver shares: generators, hexadecimal, the oracle process,
 # and the scheme run over Keccak-f[1600].
