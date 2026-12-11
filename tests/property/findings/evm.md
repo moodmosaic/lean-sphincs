@@ -36,6 +36,14 @@ The fourth property draws a key, a message, a change and an encoding:
 
 Half the cases pair a signature that would be accepted with one of the ten: an encoding shows on such a signature, and a change on call data that the decoder reads as written.
 
+The scenario (`Property/Evm/Game.lean`) keeps a state: the signatures that keys have made, and for each one-time key the signatures it made.
+A one-time key can sign the same value at more than one counter, and each of those fits any signature that passes through its place.
+
+- Its commands sign a message, sign a layer of a signature again at another counter, put a signature together from parts of two, and flip a bit.
+- After each, the specification, `sphincs.py` and the verifier must all answer as the model does.
+- `scenarioFrom` of lean-hedgehog runs them: the script once, or random sequences of 1 to 12 commands with `MADHOUSE=1`.
+- A verifier keeps no state, so the scenario reaches no rule that the fourth property cannot. It reaches signatures that no signer returned and that are valid, which the fourth property does not make.
+
 On 300 cases the verifier answered as the specification on every call, and reverted exactly when the decoder of Solidity does.
 On every call with no byte set that must be zero, the inputs of its KECCAK256 instructions were the inputs of the specification's Keccak-256, in the same order, and no other: 179, 386 or 593 on a signature refused at a digit sum, 812 on one that reaches the root.
 No call, in any encoding, used more gas than the bound of `evm/gas.json`. On every call whose three digit sums are the target, accepted or refused at the root, the gas was `base + Σ digit_costs` to the unit.
@@ -175,7 +183,7 @@ Each fault was put in `evm/src/LeanSphincs.sol` at `28e21de` alone, built with `
 - V8 passed one run of four at 100 cases. A signer's counter has no high byte set, so the fault shows only on a counter changed there, which the fourth property draws in about one case of a hundred: it failed in the three other runs, after 85, 7 and 86 cases. The property that flips a bit of the top counter fails on its first case in each of those three, and now runs on another bytecode as well as on the verifier.
 - At `1758c48`, a first run at 100 cases, before the generator paired a signature with an odd encoding, missed V2: a byte that must be zero shows only on a signature that would be accepted, and the two were drawn apart, together in one case of a hundred.
 - In that run V7 was caught by the upstream vector alone. The property on the root was added for it.
-- The scenario caught V4 and V8 here, and V8 alone in the run at `1758c48`: its sequences are random. It calls in the canonical encoding and makes no signature off its digit sum; what it adds is in `README.md`.
+- The scenario caught V4 and V8 here, and V8 alone in the run at `1758c48`: its sequences are random. It calls in the canonical encoding and makes no signature off its digit sum.
 
 ## The Geas verifier of pull request #26
 
@@ -189,6 +197,10 @@ Each fault was put in `evm/src/LeanSphincs.sol` at `28e21de` alone, built with `
 - Its own test, `evm/test/LeanSphincsGeas.t.sol`, calls it at the offset `0xc0` and compares it with the generated verifier.
 
 No finding. It was run again on 2026-12-11 with the driver as it is now.
+
+## Checked once, by hand
+
+The 390,040 gas of the calldata floor in the repository's `README.md` is `12,000 + 3,000 + 64 * 5,860`, with the figures of EIP-2780 and EIP-7976.
 
 ## What was not found upstream
 
