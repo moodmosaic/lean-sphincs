@@ -54,16 +54,16 @@ A report gives the share of each kind of case. The minimums of those shares are 
 
 ## Findings
 
-| # | Finding                                                                                         | State                 |
-| - | ----------------------------------------------------------------------------------------------- | --------------------- |
-| 1 | A refused call could use more gas and hashes than the stated worst case                         | fixed upstream by #67 |
-| 2 | The Foundry test never varied the encoding of a call: three wrong verifiers passed its 36 tests | fixed upstream by #72 |
-| 3 | No vector takes the first randomizer, and none is of the automated profile                      | stands, issue #89     |
-| 4 | `formal/BUILT` does not cover the lakefile, the toolchain or the manifest                       | stands                |
-| 5 | `formal/BUILT` is taken over the sources joined end to end, without their names                 | stands                |
+| # | Finding                                                                                         | State                               |
+| - | ----------------------------------------------------------------------------------------------- | ----------------------------------- |
+| 1 | A refused call could use more gas and hashes than the stated worst case                         | fixed upstream by #67               |
+| 2 | The Foundry test never varied the encoding of a call: three wrong verifiers passed its 36 tests | fixed upstream by #72               |
+| 3 | No vector takes the first randomizer, and none is of the automated profile                      | stands: issue #89, pull request #94 |
+| 4 | `formal/BUILT` does not cover the lakefile, the toolchain or the manifest                       | stands                              |
+| 5 | `formal/BUILT` is taken over the sources joined end to end, without their names                 | stands                              |
 
 Findings 4 and 5 are properties in a group that must fail: the driver fails when one passes. Finding 3 is a seeded fault that the checks of the repository pass.
-So was finding 2. This branch is on `2996a48`, before #72, where the Foundry test still passes its three verifiers; on `f3b25a4`, where #72 is merged, each fails ten of the 36 tests.
+So was finding 2, until #72: each of its three verifiers now fails ten of the 36 tests.
 Of 44 faults seeded in the signer, the specification and the verifier, the drivers catch each at 100 cases; [findings/](findings/) lists them.
 No disagreement was found between the three on what a signature is.
 
