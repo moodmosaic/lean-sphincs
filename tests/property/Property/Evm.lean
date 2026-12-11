@@ -274,6 +274,8 @@ def main (args : List String) : IO UInt32 := do
         (((answersAsSpec oracle selector none).withTests cases).withCoverFrom 300).withShrinks slow),
       ("a root one bit from the key's is refused",
         (((rootCompared oracle selector).withTests cases).withCoverFrom 300).withShrinks slow),
+      ("a refused call runs no more hashes than a verification",
+        ((refusedWithinHashCount oracle selector).withTests cases).withShrinks slow),
       game] select
     return (if ok then 0 else 1)
   let ok ← checkGroup "evm" [
