@@ -39,10 +39,10 @@ def genKey : Gen Key :=
     (3, do
       let seed ← Gen.integral (.constant 0 3)
       let b ← Gen.nat (.constant 2 5)
-      let offset ← genNatBits (18 - b)
+      let offset ← genNatBits (LAYERS.getD 2 0 - b)
       pure ⟨seed, b, some offset⟩)]
 
-/-- A message: one of a few, so that the oracle signs it once, or any 36 bytes. -/
+/-- A message: one of a few, so that the oracle signs it once, or any `MSG_LEN` bytes. -/
 def genMessage : Gen (List UInt8) :=
   Gen.frequency [
     (3, (fun (i : UInt8) => (List.range MSG_LEN).map fun j => i + 7 * j.toUInt8) <$> Gen.integral (.constant 0 7)),
@@ -92,7 +92,7 @@ def genSwap : Gen Change := do
       Gen.nat (.constant 0 (V - 1)) <*> Gen.nat (.constant 0 (V - 1)),
     (fun a b => .swap (layerStart layer + wotsBytes + N * a) (layerStart layer + wotsBytes + N * b) N) <$>
       Gen.nat (.constant 0 (LAYERS.getD layer 0 - 1)) <*> Gen.nat (.constant 0 (LAYERS.getD layer 0 - 1)),
-    pure (.swap (layerStart 0) (layerStart 1) (wotsBytes + 5 * N))]
+    pure (.swap (layerStart 0) (layerStart 1) (wotsBytes + LAYERS.getD 0 0 * N))]
 
 def genChange : Gen Change := do
   let layer ← Gen.nat (.constant 0 2)
@@ -178,7 +178,7 @@ inductive Encoding where
   | gap (junk : List UInt8)
   /-- Bytes after the padded signature. -/
   | trailing (junk : List UInt8)
-  /-- Only some of the 18 bytes of padding. -/
+  /-- Only some of the bytes of padding after the signature. -/
   | unpadded (kept : Nat)
   /-- A byte of the padding is not zero. -/
   | paddingByte (position : Nat) (value : UInt8)
@@ -194,21 +194,36 @@ inductive Encoding where
   | selector (bytes : List UInt8)
   deriving Repr
 
+/-- The zero bytes after the signature, to a whole word. -/
+def sigPadding : Nat := (32 - SIG % 32) % 32
+
+/-- The call data of the canonical encoding: selector, five head words, padded signature. -/
+def callDataLength : Nat := 4 + 6 * 32 + ((SIG + 31) / 32) * 32
+
+/-- The length of the ABI body: call data without the four bytes of the selector. -/
+def bodyLength : Nat := callDataLength - 4
+
 /-- An encoding other than the canonical one. -/
 def genOdd : Gen Encoding := do
   let value ← Gen.integral (.constant 1 255)
   Gen.frequency [
     (3, do
       let field ← Gen.nat (.constant 0 2)
-      let position ← Gen.nat (.constant (if field = 2 then 4 else N) 31)
+      let position ← Gen.nat (.constant (if field = 2 then MSG_LEN - 32 else N) 31)
       pure (.dirty field position value)),
     (1, .gap <$> genBytes (.linear 1 80)),
     (1, .trailing <$> genBytes (.linear 1 80)),
-    (1, .unpadded <$> Gen.nat (.constant 0 17)),
-    (1, (.paddingByte · value) <$> Gen.nat (.constant 0 17)),
-    (1, .declared <$> Gen.choice [Gen.nat (.constant 5600 5700), genNatBits 256, pure SIG]),
-    (1, .offset <$> Gen.choice [Gen.nat (.constant 0 400), genNatBits 256, genNatBits 64]),
-    (1, .truncated <$> Gen.choice [Gen.nat (.constant 0 200), Gen.nat (.constant 5800 5870)]),
+    (1, .unpadded <$> Gen.nat (.constant 0 (sigPadding - 1))),
+    (1, (.paddingByte · value) <$> Gen.nat (.constant 0 (sigPadding - 1))),
+    (1, .declared <$> Gen.choice [Gen.nat (.constant (SIG - 46) (SIG + 54)), genNatBits 256, pure SIG,
+      Gen.element [0, 1, SIG - 1, SIG + 1, 2 ^ 64 - 1, 2 ^ 64]]),
+    (1, .offset <$> Gen.choice [Gen.nat (.constant 0 400), genNatBits 256, genNatBits 64,
+      Gen.element [0, 1, 127, 128, 159, 160, 161, 191, 192, bodyLength - 32, bodyLength - 31,
+        bodyLength - 1, bodyLength, 2 ^ 64 - 1, 2 ^ 64, 2 ^ 64 + 1, 2 ^ 255]]),
+    (1, .truncated <$> Gen.choice [Gen.nat (.constant 0 200),
+      Gen.nat (.constant (callDataLength - 60) (callDataLength + 10)),
+      Gen.element [0, 1, 3, 4, 35, 36, 67, 68, 99, 100, 131, 132, 163, 164, 195, 196,
+        callDataLength - 32, callDataLength - 31, callDataLength - 1, callDataLength, callDataLength + 1]]),
     (1, .alias <$> Gen.nat (.constant 0 4)),
     (1, .selector <$> genBytes (.constant 0 4))]
 

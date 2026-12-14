@@ -7,7 +7,7 @@
 #
 # With an offset it keeps the 2^b top leaves from `offset * 2^b` on, under siblings that are any bytes, as the
 # single-leaf keys of evm/gen.py do: a verifier cannot tell which leaves a signer kept, so these keys reach every
-# top leaf without a key generation of 2^18 leaves.  Its signer is `sphincs.sign` with the kept leaves moved.
+# top leaf without a key generation of 2^20 leaves.  Its signer is `sphincs.sign` with the kept leaves moved.
 
 import common
 from common import sphincs
@@ -33,7 +33,7 @@ def keygen(seed, b):
 def window_keygen(seed, b, offset):
     """The key that keeps the top leaves `offset * 2^b` to `(offset + 1) * 2^b - 1`."""
     tag = seed + b"window" + offset.to_bytes(4, "big")
-    o = sphincs.shake256(sphincs.TAG + bytes(6) + bytes([b]) + sphincs.adrs(0, 0, sphincs.KEYS) + tag, N + 32)
+    o = sphincs.shake256(sphincs.TAG + bytes(N - 12) + bytes([b]) + sphincs.adrs(0, 0, sphincs.KEYS) + tag, N + 32)
     P, prf = o[:N], o[N:]
     node = sphincs.tree_node(P, 2, 0)
     first = offset << b

@@ -7,12 +7,14 @@ A driver generates inputs, runs the Lean specification over Keccak-f[1600], and 
 
 | Driver          | Holds                                                   | To                                                  | 100 cases  |
 | --------------- | ------------------------------------------------------- | --------------------------------------------------- | ---------- |
-| `hash-property` | `Scheme/Keccak.lean`, `Scheme/Shake.lean`               | hashlib, pycryptodome, FIPS 202                     | 8 s        |
-| `spec-property` | each function of `Scheme/Spec.lean`, and its signer     | `evm/sphincs.py`; `scripts/scheme.py` for the costs | 6 min 20 s |
-| `evm-property`  | the answer, the hash inputs and the gas of the verifier | `Spec.verify`, `evm/sphincs.py`, `evm/gas.json`     | 4 min 14 s |
-| `gate-property` | the record `formal/BUILT`                               | a change of one file of `formal/`                   | 7 s        |
+| `hash-property` | `Scheme/Keccak.lean`, `Scheme/Shake.lean`               | hashlib, pycryptodome, FIPS 202                     | 10 s       |
+| `spec-property` | each function of `Scheme/Spec.lean`, and its signer     | `evm/sphincs.py`; `scripts/scheme.py` for the costs | 10 min 51 s |
+| `evm-property`  | the answer, the hash inputs and the gas of the verifier | `Spec.verify`, `evm/sphincs.py`, `evm/gas.json`     | 10 min 1 s |
+| `gate-property` | the record `formal/BUILT`                               | a change of one file of `formal/`                   | 10 s       |
 
-`slow-property` runs the key generation and the signer of `Scheme/Spec.lean` at the standard profile, `b = 10`, against the same two: one case, 1 min 40 s.
+`slow-property` runs the key generation and the signer of `Scheme/Spec.lean` at the standard profile, `b = 10`, against the same two: one case, 3 min 21 s.
+
+The times of `spec-property` and `evm-property` are of runs side by side on 2026-12-14.
 
 ## Start here
 
@@ -57,16 +59,16 @@ A report gives the share of each kind of case. The minimums of those shares are 
 | # | Finding                                                                                         | State                               |
 | - | ----------------------------------------------------------------------------------------------- | ----------------------------------- |
 | 1 | A refused call could use more gas and hashes than the stated worst case                         | fixed upstream by #67               |
-| 2 | The Foundry test never varied the encoding of a call: three wrong verifiers passed its 36 tests | fixed upstream by #72               |
+| 2 | The Foundry test never varied the encoding of a call: three wrong verifiers passed all 38 tests | fixed upstream by #72               |
 | 3 | No vector takes the first randomizer, and none is of the automated profile                      | stands: issue #89, pull request #94 |
 | 4 | `formal/BUILT` does not cover the lakefile, the toolchain or the manifest                       | stands                              |
 | 5 | `formal/BUILT` is taken over the sources joined end to end, without their names                 | stands                              |
 
 Findings 4 and 5 are properties in a group that must fail: the driver fails when one passes. Finding 3 is a seeded fault that the checks of the repository pass.
-So was finding 2, until #72: each of its three verifiers now fails ten of the 36 tests.
+So was finding 2, until #72: each of its three verifiers now fails ten of the 38 tests.
 Of 44 faults seeded in the signer, the specification and the verifier, the drivers catch each at 100 cases; [findings/](findings/) lists them.
 No disagreement was found between the three on what a signature is.
 
 ## Not covered
 
-Key generation and signing at `b = 18` in Lean, for their time; at `b = 10` they run in `slow-property`, one case in two minutes. The searches of the signer past a few thousand attempts. `evm/gen.py` at other parameters. The proofs.
+Key generation and signing at `b = 20` in Lean, for their time; at `b = 10` they run in `slow-property`, one case in 3 min 21 s. The searches of the signer past a few thousand attempts. `evm/gen.py` at other parameters. The proofs.

@@ -61,7 +61,7 @@ def sameText (name lean python : String) : TestT IO Unit :=
 /-- A hash value. -/
 def genHash : Gen (List UInt8) := genBytesN N
 
-/-- The public parameter: 18 bytes, or any, since the hashes take any. -/
+/-- The public parameter: `N` bytes, or any, since the hashes take any. -/
 def genP : Gen (List UInt8) := Gen.frequency [(5, genBytesN N), (1, genBytes (.linear 0 40))]
 
 /-- A seed: 32 bytes of one value, any 32 bytes, or any bytes. -/
@@ -75,7 +75,7 @@ def genSeed : Gen (List UInt8) :=
 def genKeySeed : Gen (List UInt8) :=
   Gen.frequency [(2, (List.replicate 32 ·) <$> Gen.integral (.constant 0 3)), (1, genBytesN 32)]
 
-/-- A message: one of a few, or any 36 bytes. -/
+/-- A message: one of a few, or any `MSG_LEN` bytes. -/
 def genMessage : Gen (List UInt8) :=
   Gen.frequency [
     (3, (fun (i : UInt8) => (List.range MSG_LEN).map fun j => i + 7 * j.toUInt8) <$> Gen.integral (.constant 0 7)),
@@ -154,11 +154,13 @@ def address (oracle : Oracle) : Property IO := propertyM do
     bytes.length === 22
     hex bytes === (← oracle.ask ("adrs" :: reduced.map toString))
 
-/-- The length of what a tweakable hash is given: any, and the ends of a block for an 18-byte `P`. -/
+/-- The length of what a tweakable hash is given: any, and the ends of a block for an `N`-byte `P`. -/
 def genPayload : Gen (List UInt8) :=
+  let block := 136 - (N + 22)
   genBytes =<< Gen.choice [
     pure (.linear 0 300),
-    Range.singleton <$> Gen.element [0, N, 2 * N, 95, 96, 97, 231, 232, 233, K * N, V * N]]
+    Range.singleton <$> Gen.element [0, N, 2 * N, block - 1, block, block + 1,
+      2 * 136 - (N + 22) - 1, 2 * 136 - (N + 22), 2 * 136 - (N + 22) + 1, K * N, V * N]]
 
 def tweakableHash (oracle : Oracle) : Property IO := propertyM do
   let P ← forAllWith hex genP
@@ -177,7 +179,8 @@ def secretsOf (oracle : Oracle) : Property IO := propertyM do
   let P ← forAllWith hex genP
   let S ← forAllWith hex genSeed
   let address ← forAllWith hex (genBytesN 22)
-  let count ← forAll (Gen.frequency [(12, Gen.nat (.linear 0 80)), (1, pure V), (1, pure (2 ^ A))])
+  let count ← forAll (Gen.frequency [(12, Gen.nat (.linear 0 80)), (1, pure V), (1, pure (2 ^ A)),
+    (1, Gen.element [102, 103])])
   pure do
     cover 1 "nothing is read" (count = 0)
     cover 15 "more than a block is read" (count * N > 136)
@@ -414,18 +417,18 @@ def digested (oracle : Oracle) : Property IO := propertyM do
   let m ← forAllWith hex (Gen.frequency [(4, genMessage), (1, genBytes (.linear 0 80))])
   pure do
     let (index, indices) := run (digest R P root m)
-    ensure (index < 2 ^ 28) "the index is past the hypertree"
+    ensure (index < 2 ^ LAYERS.sum) "the index is past the hypertree"
     indices.length === K
     ensure (indices.all (· < 2 ^ A)) "an index is past its FORS tree"
     s!"{index}\t{nats indices}" === (← oracle.ask ["digest", hex R, hex P, hex root, hex m])
 
 def positioned (oracle : Oracle) : Property IO := propertyM do
-  let index ← forAll (Gen.choice [genNatBits 28, genNatBits 40])
+  let index ← forAll (Gen.choice [genNatBits LAYERS.sum, genNatBits 40])
   let layer ← forAll genLayer
   pure do
     let (tree, leaf) := position index layer
     s!"{tree}\t{leaf}" === (← oracle.ask ["position", toString index, toString layer])
-    if index < 2 ^ 28 && layer = 2 then tree === 0
+    if index < 2 ^ LAYERS.sum && layer = 2 then tree === 0
 
 /-! ### Key generation -/
 
@@ -446,7 +449,7 @@ def keyGeneration (oracle : Oracle) : Property IO := propertyM do
     sk.S === S
     sk.b === b
     sk.prf.length === 32
-    sk.surrogates.length === 18 - b
+    sk.surrogates.length === LAYERS.getD 2 0 - b
     sk.kept.length === b + 1
     let python ← oracle.ask ["keygen", hex S, toString b]
     match python.splitOn "\t" with
@@ -483,7 +486,7 @@ def profiles (oracle : Oracle) : Property IO := propertyM do
 
 /-- The first read of key generation at the two profiles: the public parameter `P` and the secret `prf`.
 
-Key generation at `b = 10` takes the specification 40 seconds, and hours at `b = 18`, so it is run here to its
+Key generation at `b = 10` takes the specification minutes, and hours at `b = 20`, so it is run here to its
 first call of the permutation, which is that read.  `sphincs.keygen` is run as it stands, to its first one-time
 key: it refuses a `b` that is no profile, and the keys of the other properties are made around that. -/
 def keyDerivation (oracle : Oracle) : Property IO := propertyM do
@@ -527,12 +530,13 @@ def keySeedLengths (oracle : Oracle) : Property IO := propertyM do
 
 /-! ### The signer -/
 
-/-- The search of a randomizer, from any start, across the wrap at `2^144`: `sphincs.randomizer`, stopped at the
-same number of attempts. -/
+/-- The search of a randomizer, from any start, across the wrap at `2^(8N)`: `sphincs.randomizer`, stopped at
+the same number of attempts. -/
 def randomizerSearch (oracle : Oracle) : Property IO := propertyM do
   let P ← forAllWith hex genHash
   let root ← forAllWith hex genHash
-  let b ← forAll (Gen.frequency [(1, pure 18), (1, Gen.nat (.constant 0 9)), (4, Gen.nat (.constant 10 17))])
+  let b ← forAll (Gen.frequency [(1, pure Profile.automated.b), (1, Gen.nat (.constant 0 9)),
+    (4, Gen.nat (.constant Profile.standard.b (Profile.automated.b - 1)))])
   let m ← forAllWith hex genMessage
   let attempts ← forAll (Gen.frequency [(1, Gen.nat (.constant 0 3)), (4, Gen.nat (.linear 0 300))])
   let start ← forAll (Gen.frequency [
@@ -568,7 +572,8 @@ def signedRandomizer (oracle : Oracle) : Property IO := propertyM do
   let P ← forAllWith hex genHash
   let prf ← forAllWith hex (genBytesN 32)
   let root ← forAllWith hex genHash
-  let b ← forAll (Gen.frequency [(2, pure 18), (2, pure 17), (1, Gen.nat (.constant 13 16))])
+  let b ← forAll (Gen.frequency [(2, pure Profile.automated.b), (2, pure (Profile.automated.b - 1)),
+    (1, Gen.nat (.constant 13 (Profile.automated.b - 2)))])
   let m ← forAllWith hex genMessage
   pure do
     let sk : SecretKey := ⟨[], P, prf, root, b, [], []⟩
@@ -579,16 +584,16 @@ def signedRandomizer (oracle : Oracle) : Property IO := propertyM do
     cover 30 "the first randomizer is taken" (toNat python = start)
     cover 15 "a later randomizer is taken" (toNat python ≠ start)
 
-/-- The search inside `sphincs.sign` goes on from 0 after `2^144 - 1`.
+/-- The search inside `sphincs.sign` goes on from 0 after `2^(8N) - 1`.
 
 `the search of a randomizer` holds the specification to `sphincs.randomizer` from any start, and the first
 randomizer of a signature is never that near the wrap.  Here the hash that gives `sphincs.sign` its first
-randomizer answers `2^144 - k`. -/
+randomizer answers `2^(8N) - k`. -/
 def signedRandomizerWraps (oracle : Oracle) : Property IO := propertyM do
   let P ← forAllWith hex genHash
   let prf ← forAllWith hex (genBytesN 32)
   let root ← forAllWith hex genHash
-  let b ← forAll (Gen.nat (.constant 11 15))
+  let b ← forAll (Gen.nat (.constant 11 (Profile.automated.b - 1)))
   let m ← forAllWith hex genMessage
   let k ← forAll (Gen.nat (.constant 1 4))
   pure do
@@ -603,7 +608,7 @@ def signedRandomizerWraps (oracle : Oracle) : Property IO := propertyM do
 
 No key of a profile is generated here, for its time, and the key by hand of the property above has one value for
 every node.  The key of this one numbers them: the node of its top tree at height `z` and index `i` is `z` in two
-bytes and `i` in sixteen, and a surrogate is `ffff` and its number.  The path of a signature is then the sibling
+bytes and `i` in `N - 2` bytes, and a surrogate is `ffff` and its number.  The path of a signature is then the sibling
 of the leaf's ancestor at each kept height, and the surrogates after them. -/
 def topPath (oracle : Oracle) : Property IO := propertyM do
   let P ← forAllWith hex genHash
@@ -618,10 +623,10 @@ def topPath (oracle : Oracle) : Property IO := propertyM do
     annotate s!"the top leaf is {leaf}"
     cover 25 "the standard profile" (b = Profile.standard.b)
     cover 25 "the automated profile" (b = Profile.automated.b)
-    cover 10 "a leaf of the upper half of the top tree" (leaf ≥ 2 ^ 17)
+    cover 10 "a leaf of the upper half of the top tree" (leaf ≥ 2 ^ (LAYERS.getD 2 0 - 1))
     ensure (leaf < 2 ^ b) s!"the top leaf {leaf} is not one of the 2^{b} kept"
     let siblings := (List.range b).map fun z => be 2 z ++ be (N - 2) ((leaf / 2 ^ z).xor 1)
-    let surrogates := (List.range (18 - b)).map fun j => [0xFF, 0xFF] ++ be (N - 2) j
+    let surrogates := (List.range (LAYERS.getD 2 0 - b)).map fun j => [0xFF, 0xFF] ++ be (N - 2) j
     sig.drop (layerStart 2 + 4 + V * N) === (siblings ++ surrogates).flatten
 
 /-- A message of another length is refused by both signers: by the specification before any call of the
@@ -646,6 +651,38 @@ def signLengths (oracle : Oracle) : Property IO := propertyM do
     | .ok signature => signature === none
     | .error _ => failWith s!"the specification hashes a message of {length} bytes"
     (← oracle.ask ["signlength", hex P, hex prf, hex root, hex m]) === "refused"
+
+/-- The top layer of a signature at the two profiles, where the key's nodes are numbered.
+
+The key is made by hand with `2^b` kept top leaves, and its top leaf is small enough that a short list of
+numbered nodes holds every sibling.  This runs the specification's top layer at `b = 10` and `b = 20` and
+compares the one-time signature and the path with `sphincs.sign`'s top layer. -/
+def topLayer (oracle : Oracle) : Property IO := propertyM do
+  let P ← forAllWith hex genHash
+  let prf ← forAllWith hex (genBytesN 32)
+  let root ← forAllWith hex genHash
+  let b ← forAll (Gen.element [Profile.standard.b, Profile.automated.b])
+  let leaf ← forAll (Gen.frequency [
+    (3, Gen.element [0, 1, 2, 3]),
+    (2, if b = Profile.standard.b then Gen.element [1023] else Gen.element [7])])
+  let low ← forAll (genNatBits 10)
+  let M ← forAllWith hex genHash
+  pure do
+    let index := leaf * 2 ^ 10 + low
+    let count := max 8 (leaf + 1)
+    let S := List.replicate 32 0
+    let kept := (List.range b).map fun z => (List.range count).map fun i => be 2 z ++ be (N - 2) i
+    let surrogates := (List.range (LAYERS.getD 2 0 - b)).map fun j => [0xFF, 0xFF] ++ be (N - 2) j
+    let sk : SecretKey := ⟨S, P, prf, root, b, kept, surrogates⟩
+    let some (sig, root2) := run (signLayer sk index 2 M) | failWith "the specification gave no signature"
+    sameText "the top layer and the root" (hex sig ++ "\t" ++ hex root2)
+      (← oracle.ask ["signlayernumbered", hex P, hex prf, hex root, toString b, toString index, hex M])
+    sig.length === 4 + V * N + LAYERS.getD 2 0 * N
+    root2 === root
+    cover 25 "the standard profile" (b = Profile.standard.b)
+    cover 25 "the automated profile" (b = Profile.automated.b)
+    cover 5 "the top leaf is all ones of the standard profile"
+      (b = Profile.standard.b && leaf + 1 = 2 ^ b)
 
 /-- One layer of a signature: the one-time signature, the siblings, and the root that the layer above signs. -/
 def layerSignature (oracle : Oracle) : Property IO := propertyM do
@@ -902,6 +939,8 @@ def main (args : List String) : IO UInt32 := do
       (((topPath oracle).withTests (few 2)).withCoverFrom (fewOf long 2)).withShrinks 20),
     ("a message of another length is refused by both signers",
       (((signLengths oracle).withTests cases).withCoverFrom long).withShrinks 20),
+    ("the top layer of a signature at the two profiles",
+      ((topLayer oracle).withTests (few 10)).withCoverFrom (fewOf long 10)),
     ("one layer of a signature", ((layerSignature oracle).withTests (few 5)).withShrinks 4),
     ("the verifier, and its cost",
       (((verified oracle model).withTests (few 2)).withCoverFrom (fewOf long 2)).withShrinks 4),
