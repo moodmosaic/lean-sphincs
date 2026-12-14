@@ -20,7 +20,7 @@
 #     gasjson                          `<figure>=<1|0>` for the other figures of evm/gas.json, 1 where it is the
 #                                      scheme's or the vectors'; and `refused=<gas>`, a call refused at the digit
 #                                      sum of the bottom layer.
-#     digitsum <word>                  `<lanes> <plain>`: evm/gen.py's sum of 36 digits in lanes, and one by one.
+#     digitsum <word>                  `<lanes> <plain>`: evm/gen.py's sum of V digits in lanes, and one by one.
 #
 # Bytes are in hexadecimal, `-` for none.  A key is named as `signer.py` says.
 #
@@ -182,7 +182,7 @@ def read_vectors():
 
     def triple(P, root, m0, m1, sig):
         P, root, m0, m1 = (bytes.fromhex(x) for x in (P, root, m0, m1))
-        return P[:N] + root[:N], m0 + m1[:4], bytes.fromhex(sig)
+        return P[:N] + root[:N], m0 + m1[:sphincs.MSG_LEN - 32], bytes.fromhex(sig)
 
     # Foundry runs the tests in the order of their names, and evm/gas.json lists the gas in that order.
     accepted = sorted((label, *triple(*rest)) for label, *rest in accepted)
@@ -212,7 +212,7 @@ def model(pk, m, sig):
 
 
 def bound(pick=max):
-    """The most the model gives, or the least: per layer, the best 36 digits of sum 340, found over every sum."""
+    """The most the model gives, or the least: per layer, the best V digits of sum T, found over every sum."""
     fitted = GAS_JSON["execution_gas_model"]
     cost = fitted["digit_costs"]
     best = {0: 0}
