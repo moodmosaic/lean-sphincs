@@ -7,7 +7,7 @@ Drivers `Property/Spec.lean`, `Property/Hash.lean` and `Property/Slow.lean`; ora
     lake exe spec-property 200
     lake exe slow-property
 
-`formal/Scheme/Spec.lean` at `28e21de` is run over Keccak-f[1600]; `evm/sphincs.py` at `e9adf0e`, after pull request #80, is run on the hashes of hashlib and pycryptodome.
+`formal/Scheme/Spec.lean` at `27c690a` is run over Keccak-f[1600]; `evm/sphincs.py` at `27c690a`, after #90, is run on the hashes of hashlib and pycryptodome.
 The tests of `formal/` run the specification's verifier on signatures that the Python made, and parts of its key generation on one key; they do not run its signer.
 
 ## What was tested
@@ -15,19 +15,19 @@ The tests of `formal/` run the specification's verifier on signatures that the P
 | Driver | Properties | Cases | Result |
 | --- | --- | --- | --- |
 | `hash-property` | 11: Keccak-256, SHAKE256, Keccak-f[1600], the tables, the padding, the calls of the permutation | 300 | pass |
-| `spec-property` | 32: every function of the specification against the function of `sphincs.py`, and the cost model | 200 | pass |
+| `spec-property` | 33: every function of the specification against the function of `sphincs.py`, and the cost model | 100 | pass |
 | `slow-property` | 1: a key of the standard profile and a signature of it | 1 | pass |
 
 - Every function of the specification gave the bytes of the Python on every case, at lengths and numbers past the scheme's own.
 - Four whole signatures of the specification's `sign`, at pruning heights 2 to 5, are the bytes of `sphincs.sign`.
-- The calls of the permutation are those of `scripts/scheme.py`: key generation at heights 0 to 7, verification at 829 in 812 hashes, and a signature at `RND + tries * DIGEST + FORS_SIGN + LOWER_TREES + Σ ((c + 1) * ENCODING + WOTS_DERIVE + TARGET_SUM * STEP)` for the randomizers it tried and the three counters it took.
+- The calls of the permutation are those of `scripts/scheme.py`: key generation at heights 0 to 7, verification at 920 in 900 hashes, and a signature at `RND + tries * DIGEST + FORS_SIGN + LOWER_TREES + Σ ((c + 1) * ENCODING + WOTS_DERIVE + TARGET_SUM * STEP)` for the randomizers it tried and the three counters it took.
 - The standard key and signature of `formal/Tests/Spec.lean`, and the parts of them it names, are what `sphincs.py` makes today.
 - A key of the specification at `b = 10`, its 2,047 kept nodes and 8 surrogates, and a signature of that key are the bytes of `sphincs.py`, at the calls of `scripts/scheme.py` (`slow-property`).
 
 No disagreement was found between the specification and the Python on the bytes of a key or of a signature.
 They differ on one input since pull request #80: a seed that is not 32 bytes makes a key in the specification, and `sphincs.keygen` refuses it.
 
-`hash-property` covers Keccak-256 and SHAKE256 at every length of message and of output, the lengths around a block drawn often; SHAKE256 at the four reads of the scheme, of 50, 144, 648 and 18,432 bytes; Keccak-f[1600] on any state; every round constant, rotation and lane index against the formulas of FIPS 202; the padding at any first byte below `0x80`; the calls of the permutation of each hash.
+`hash-property` covers Keccak-256 and SHAKE256 at every length of message and of output, the lengths around a block drawn often; SHAKE256 at the four reads of the scheme, of 52, 200, 800 and 20,480 bytes; Keccak-f[1600] on any state; every round constant, rotation and lane index against the formulas of FIPS 202; the padding at any first byte below `0x80`; the calls of the permutation of each hash.
 
 Each row of `spec-property` is one function of the specification, on generated arguments, against the function of the same name in `sphincs.py`:
 
@@ -44,18 +44,19 @@ Each row of `spec-property` is one function of the specification, on generated a
 | a one-time key | `wotsSecrets`, `wotsPk` | any address |
 | the search of a counter | `wotsCounter` | any start, any number of attempts; from 0, against the search of `sphincs.wots_sign` stopped at that number |
 | a one-time signature | `wotsSign`, `wotsPkFromSig` | a bit flipped, a signature cut short |
-| the one-time key from any bytes | `wotsPkFromSig` | a counter ground to 339, 340 or 341, fewer chain values |
+| the one-time key from any bytes | `wotsPkFromSig` | a counter ground to 374, 375 or 376, fewer chain values |
 | a FORS signature | `forsSign`, `forsPkFromSig` | one tree or two |
 | the FORS key from any bytes | `forsPkFromSig` | any number of indices and of openings |
 | the digest, the position | `digest`, `position` | any lengths |
 | key generation | `keygen` | pruning heights 0 to 7 |
 | the two profiles | `Profile.b`, `Profile.limit` | |
-| the first read of key generation | the first line of `keygen` | `b = 10` and `b = 18`; any other `b`, which `sphincs.keygen` refuses |
+| the first read of key generation | the first line of `keygen` | `b = 10` and `b = 20`; any other `b`, which `sphincs.keygen` refuses |
 | a seed of another length | the first line of `keygen` | 0 to 80 bytes: the specification reads it, `sphincs.keygen` refuses it |
-| the search of a randomizer | `randomizer` | any start, across the wrap at `2^144`, any number of attempts |
-| the randomizer of a signature | the first lines of `sign` | a key that keeps `2^13` to `2^18` top leaves |
-| the search inside `sphincs.sign` | `randomizer` | a first randomizer 1 to 4 below `2^144` |
-| the top path of a signature | the last lines of `signLayer` | `b = 10` and `b = 18`, a key whose nodes are numbered |
+| the search of a randomizer | `randomizer` | any start, across the wrap at `2^(8N)`, any number of attempts |
+| the randomizer of a signature | the first lines of `sign` | a key that keeps `2^13` to `2^20` top leaves |
+| the search inside `sphincs.sign` | `randomizer` | a first randomizer 1 to 4 below `2^(8N)` |
+| the top path of a signature | the last lines of `signLayer` | `b = 10` and `b = 20`, a key whose nodes are numbered |
+| the top layer of a signature | `signLayer` at layer 2 | `b = 10` and `b = 20`, a key whose top leaf is small, its nodes numbered |
 | a message of another length | `sign` | 0 to 80 bytes |
 | one layer of a signature | `signLayer`, `verifyLayer` | |
 | the verifier | `verify` | parts a byte shorter or longer, any bytes, a layer signed at a digit sum of 339 or 341, the last bit of the top path flipped |
@@ -65,8 +66,8 @@ Each row of `spec-property` is one function of the specification, on generated a
 
 - The calls of the permutation are counted in each, and held to `scripts/scheme.py`: `STEP`, `LEAF`, `FORS_SIGN`, `LOWER_TREES`, `keygen(b)`, `keygen_calls(b)`, `state_bytes(b)`, `VERIFY`, `VERIFY_CALLS`.
 - A signature refused at the digit sum of a layer costs the specification the layers below and one hash more, no chain of that layer; one refused at the root costs `VERIFY`.
-- A whole signature of the specification takes about 80 seconds, nearly all of it the sixteen SHAKE256 reads of 18,432 bytes at 5 seconds each, so a run makes few: two at 100 cases.
-- Key generation at `b = 10` takes 40 seconds and runs in `slow-property`; at `b = 18` it would take nearly three hours and is not run. Its cost at any height is the model's at heights 0 to 7, which is the same formula.
+- A whole signature of the specification takes minutes, nearly all of it the seventeen SHAKE256 reads of 20,480 bytes, so a run makes few: two at 100 cases.
+- Key generation at `b = 10` runs in `slow-property`; at `b = 20` it would take hours and is not run. Its cost at any height is the model's at heights 0 to 7, which is the same formula.
 - What the two profiles have that the heights 0 to 7 do not is run without a key:
   - The first read of `keygen`, which gives `P` and `prf`, is its first call of the permutation: the specification is run to that call and no further.
   - `sphincs.keygen` is run as it stands, and stopped at its first one-time key. The keys of the other properties are made around its check that `b` is a profile.
@@ -103,7 +104,7 @@ Reported as issue #89 on 2026-12-11; pull request #94 adds a vector that takes `
             lhs: some [25, 6, 120, 156, 177, 209, 15, 46, 102, 182, 45, 114, 16, 31, 112, 48, 252, 235]
             rhs: some [25, 6, 120, 156, 177, 209, 15, 46, 102, 182, 45, 114, 16, 31, 112, 48, 252, 236]
 
-- The property gives `sphincs.sign` a key made by hand, which keeps `2^b` top leaves for `b` from 13 to 18 and has no kept subtree; the search does not read it.
+- The property gives `sphincs.sign` a key made by hand, which keeps `2^b` top leaves for `b` from 13 to 20 and has no kept subtree; the search does not read it.
 - Low in severity: such a signer still makes signatures that verify. It is a hole of the kind of issues #55 and #56.
 - A test: a message whose `R0` lands in the kept leaves of the standard key, found in some 256 tries of the digest, as one more vector of `evm/gen.py` and one more `#guard` of `formal/Tests/Spec.lean`. Pull request #94 is the vector: with it `scripts/check.py` stops on the change above.
 - Three more changes of one line pass the same checks, each at the automated profile: P9, P11 and P12 of the seeded faults below.
@@ -144,7 +145,7 @@ Five more, each of one line, in what the driver did not run of `sphincs.py`:
 - The driver as it was could see none of them, and each property named was written for one.
 - P8: the first randomizer of a signature is a hash, never near `2^144`, and the property on the wrap held the specification to the lines of the search repeated in the oracle.
 - P10: nothing signed a message of another length.
-- P9, P11 and P12 show at `b = 18` alone, and the keys of the drivers keep `2^7` leaves at most: 18 modulo 16 is 2, and the 18th sibling is the last. The oracle makes those keys around the check of `keygen`, so the check never ran.
+- P9, P11 and P12 showed at the automated profile alone, whose height changed from 18 to 20 in #90. The oracle makes those keys around the check of `keygen`, so the check never ran.
 - With P9 an automated key is derived as profile 2. With P11 there is no automated key. With P12 an automated signature is 5,628 bytes, and no verifier takes it. No vector is of that profile (finding 1), so the checks of the repository pass all three.
 
 ### In `formal/Scheme/Spec.lean`

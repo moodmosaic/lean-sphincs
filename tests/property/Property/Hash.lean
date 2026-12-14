@@ -89,7 +89,8 @@ FORS tree.  Each case makes all four, since the last takes seconds and a run has
 def shakeReads (oracle : Oracle) : Property IO := propertyM do
   let data ← forAllWith hex (genBytesN 72)
   pure do
-    for length in [50, 144, 648, 18432] do
+    for length in [Spec.N + 32, (Spec.LAYERS.getD 2 0 - Spec.Profile.standard.b) * Spec.N,
+      Spec.V * Spec.N, 2 ^ Spec.A * Spec.N] do
       annotate s!"a read of {length} bytes"
       let want ← oracle.askBytes ["shake", hex data, toString length]
       run (Spec.shake256 data length) === want
