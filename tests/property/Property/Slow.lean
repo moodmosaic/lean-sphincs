@@ -2,18 +2,19 @@ import Support
 import Hedgehog
 
 /-!
-# The specification at the standard profile
+# The specification at the two profiles
 
 `Property/Spec.lean` runs the key generation of the specification at pruning heights 0 to 7, and its signer at 2 to
 5, for their time.
 
 Here both run at `b = 10`, the standard profile: a key of 1,024 kept leaves and one signature of it, against
-`evm/sphincs.py` and the cost model of `scripts/scheme.py`.
+`evm/sphincs.py` and the cost model of `scripts/scheme.py`.  The signer runs at `b = 20` too, the automated profile,
+on a key whose top nodes are numbered, against `sphincs.sign` on the same key.
 
-A case takes two minutes, so this driver is run on its own.
+A case takes minutes, so this driver is run on its own.
 
 ```
-lake exe slow-property            # 1 case.
+lake exe slow-property            # 1 case of each property.
 lake exe slow-property 3
 ```
 -/
@@ -66,6 +67,34 @@ def standardProfile (oracle : Oracle) (model : String → Nat) : Property IO := 
     calls.count === searches + fixed
     calls.other === 0
 
+/-- A whole signature at the automated profile, `b = 20`, is that of `sphincs.sign`, part by part.
+
+A key of that profile takes hours to make, so the key is made by hand, as in `the top path of a signature` of
+`spec-property`: the node of its kept subtree at height `z` and index `i` is `z` in two bytes and `i` in `N - 2`.
+`sphincs.sign` signs first, the top leaf is read from its randomizer, and the key of the specification holds the
+sibling of each of that leaf's ancestors alone. -/
+def automatedSignature (oracle : Oracle) : Property IO := propertyM do
+  let P ← forAllWith hex (genBytesN N)
+  let prf ← forAllWith hex (genBytesN 32)
+  let root ← forAllWith hex (genBytesN N)
+  let m ← forAllWith hex (genBytesN MSG_LEN)
+  pure do
+    let b := Profile.automated.b
+    cover 100 "the automated profile" (b = Profile.automated.b)
+    let python ← oracle.askBytes ["signnumbered", hex P, hex prf, hex root, toString b, hex m]
+    python.length === SIG
+    let index := (run (digest (python.take N) P root m)).1
+    let leaf := (position index 2).2
+    let level (z : Nat) : List Bytes :=
+      let sibling := (leaf / 2 ^ z).xor 1
+      List.replicate sibling [] ++ [be 2 z ++ be (N - 2) sibling]
+    let kept := (List.range b).map level
+    let sk : SecretKey := ⟨List.replicate 32 0, P, prf, root, b, kept, []⟩
+    let some lean := run (sign sk m) | failWith "the specification gave no automated signature"
+    lean.length === SIG
+    for ((name, part), (_, other)) in (partsOf lean).zip (partsOf python) do
+      ensure (part == other) s!"{name} differs from Spec.sign"
+
 end SlowProperty
 
 open SlowProperty in
@@ -84,5 +113,7 @@ def main (args : List String) : IO UInt32 := do
   let model (name : String) : Nat := (pairs.lookup name).getD 0
   let ok ← checkGroup "slow" [
     ("a key and a signature of the standard profile are those of sphincs.py, at the cost of the model",
-      ((standardProfile oracle model).withTests cases).withShrinks 0)] select
+      ((standardProfile oracle model).withTests cases).withShrinks 0),
+    ("a whole signature of the automated profile is that of sphincs.py, on a key whose top nodes are numbered",
+      (((automatedSignature oracle).withTests cases).withCoverFrom 1).withShrinks 0)] select
   pure (if ok then 0 else 1)
