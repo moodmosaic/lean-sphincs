@@ -80,7 +80,6 @@ def automatedSignature (oracle : Oracle) : Property IO := propertyM do
   let m ← forAllWith hex (genBytesN MSG_LEN)
   pure do
     let b := Profile.automated.b
-    cover 100 "the automated profile" (b = Profile.automated.b)
     let python ← oracle.askBytes ["signnumbered", hex P, hex prf, hex root, toString b, hex m]
     python.length === SIG
     let index := (run (digest (python.take N) P root m)).1
@@ -115,5 +114,5 @@ def main (args : List String) : IO UInt32 := do
     ("a key and a signature of the standard profile are those of sphincs.py, at the cost of the model",
       ((standardProfile oracle model).withTests cases).withShrinks 0),
     ("a whole signature of the automated profile is that of sphincs.py, on a key whose top nodes are numbered",
-      (((automatedSignature oracle).withTests cases).withCoverFrom 1).withShrinks 0)] select
+      ((automatedSignature oracle).withTests cases).withShrinks 0)] select
   pure (if ok then 0 else 1)

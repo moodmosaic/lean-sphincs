@@ -64,7 +64,7 @@ The screen ran each in the model, the calls of the permutation counted, and comp
 - The three without an answer make the specification build a FORS tree of `3^10` leaves, or the top tree as a lower one; `LiftSpec` fails each.
 - A sample of eight of the 397 was run through `spec-property` and `LiftSpec`: `spec-property` failed each.
 
-So the sweep found no gap that a property could close.
+After the properties of this branch, the sweep leaves the three keygen changes at heights 19 and 20, which `LiftSpec` catches, and the three mutants that do not finish in 600 s.
 
 ## Swaps
 
