@@ -26,6 +26,8 @@
 #     position <index> <layer>                      `<tree> <leaf>`
 #     keygen <S> <b>                                `<pk> <prf> <kept> <surrogates>`
 #     derive <S> <b>                                `<P> <prf>` of `sphincs.keygen` as it stands, or `refused`.
+#     parameters                                    `<name>=<value>` for each constant of sphincs.py that the
+#                                                   specification defines too; bytes in hexadecimal, a list by `,`.
 #     profiles                                      `<heights> <heights> <limits>`, each of the standard profile
 #                                                   and of the automated: sphincs.py, then scripts/scheme.py twice.
 #     randomizer <P> <root> <b> <m> <attempts> <R>  `<R> <index> <indices>`
@@ -135,6 +137,18 @@ def edge(P, root, m, R, inside):
         if sphincs.position(index, 2)[1] in edges:
             return R
         R = (R + 1) % 2 ** (8 * N)
+
+
+ADDRESS_TYPES = ["CHAIN", "WOTS_PK", "TREE", "FORS_TREE", "FORS_ROOTS", "WOTS_PRF", "FORS_PRF", "ENCODING", "SURROGATE",
+                 "KEYS"]  # fmt: skip
+
+
+def parameters():
+    """The constants of sphincs.py that Scheme/Spec.lean defines too, as they stand at the call."""
+    numbers_ = [(name, getattr(sphincs, name)) for name in ["N", "K", "A", "V", "W", "T", "MSG_LEN", "SIG", "ATTEMPTS"]]
+    heights = [("LAYERS", numbers(sphincs.LAYERS)), ("STANDARD", sphincs.STANDARD), ("AUTOMATED", sphincs.AUTOMATED)]
+    tags = [(name, tohex(getattr(sphincs, name))) for name in ["TAG", "CONTEXT", "FRAME"]]
+    return numbers_ + heights + tags + [(name, getattr(sphincs, name)) for name in ADDRESS_TYPES]
 
 
 def bounded(attempts, search, *arguments):
@@ -357,6 +371,8 @@ def answer(words):
             return sign_length(unhex(P), unhex(prf), unhex(root), unhex(m))
         case ["derive", S, b]:
             return derive(unhex(S), int(b))
+        case ["parameters"]:
+            return "\t".join(f"{name}={value}" for name, value in parameters())
         case ["profiles"]:
             return "\t".join([
                 f"{sphincs.STANDARD} {sphincs.AUTOMATED}",
