@@ -64,10 +64,10 @@ A report gives the share of each kind of case. The minimums of those shares are 
 | 4  | `formal/BUILT` does not cover the lakefile, the toolchain or the manifest                       | stands                              |
 | 5  | `formal/BUILT` is taken over the sources joined end to end, without their names                 | stands                              |
 | 6  | No driver compared a whole signature of the automated profile                                   | covered here by `slow-property`     |
-| 7  | No check holds the number of attempts of `sphincs.py`'s searches to the specification's         | stands; covered here                |
-| 8  | No check makes an automated key with `sphincs.keygen`                                           | stands; covered here                |
-| 9  | No check gives `sphincs.verify` a signature of a message of another length                      | stands; covered here                |
-| 10 | No check holds `sphincs.verify` to refuse a part of another length before it hashes             | stands; covered here                |
+| 7  | No check holds the number of attempts of `sphincs.py`'s searches to the specification's         | covered here                        |
+| 8  | No check makes an automated key with `sphincs.keygen`                                           | covered here                        |
+| 9  | No check gives `sphincs.verify` a signature of a message of another length                      | covered here                        |
+| 10 | No check holds `sphincs.verify` to refuse a part of another length before it hashes             | covered here                        |
 
 Findings 4 and 5 are properties in a group that must fail: the driver fails when one passes. Finding 3 is a seeded fault that the checks of the repository pass. So are findings 6 to 10, which every property of `e1b1142` passed as well.
 So was finding 2, until #72: each of its three verifiers now fails ten of the 38 tests.
