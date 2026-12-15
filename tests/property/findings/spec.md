@@ -15,14 +15,17 @@ The tests of `formal/` run the specification's verifier on signatures that the P
 | Driver | Properties | Cases | Result |
 | --- | --- | --- | --- |
 | `hash-property` | 11: Keccak-256, SHAKE256, Keccak-f[1600], the tables, the padding, the calls of the permutation | 300 | pass |
-| `spec-property` | 33: every function of the specification against the function of `sphincs.py`, and the cost model | 100 | pass |
-| `slow-property` | 1: a key of the standard profile and a signature of it | 1 | pass |
+| `spec-property` | 38: every function of the specification against the function of `sphincs.py`, and the cost model | 100 | pass |
+| `slow-property` | 2: a key of the standard profile and a signature of it; a whole signature of the automated profile | 1 | pass |
+
+The rows of `spec-property` and `slow-property` are of a run on 2026-12-15, with the properties added since `e1b1142`; `hash-property` passed 100 cases in the same run.
 
 - Every function of the specification gave the bytes of the Python on every case, at lengths and numbers past the scheme's own.
 - Four whole signatures of the specification's `sign`, at pruning heights 2 to 5, are the bytes of `sphincs.sign`.
 - The calls of the permutation are those of `scripts/scheme.py`: key generation at heights 0 to 7, verification at 920 in 900 hashes, and a signature at `RND + tries * DIGEST + FORS_SIGN + LOWER_TREES + Σ ((c + 1) * ENCODING + WOTS_DERIVE + TARGET_SUM * STEP)` for the randomizers it tried and the three counters it took.
 - The standard key and signature of `formal/Tests/Spec.lean`, and the parts of them it names, are what `sphincs.py` makes today.
 - A key of the specification at `b = 10`, its 2,047 kept nodes and 8 surrogates, and a signature of that key are the bytes of `sphincs.py`, at the calls of `scripts/scheme.py` (`slow-property`).
+- A whole signature at `b = 20`, of a key whose top nodes are numbered, is the bytes of `sphincs.sign`, part by part (`slow-property`).
 
 No disagreement was found between the specification and the Python on the bytes of a key or of a signature.
 They differ on one input since pull request #80: a seed that is not 32 bytes makes a key in the specification, and `sphincs.keygen` refuses it.
@@ -43,16 +46,20 @@ Each row of `spec-property` is one function of the specification, on generated a
 | the digits | `digits` | any lengths |
 | a one-time key | `wotsSecrets`, `wotsPk` | any address |
 | the search of a counter | `wotsCounter` | any start, any number of attempts; from 0, against the search of `sphincs.wots_sign` stopped at that number |
+| a one-time key whose least counter is 0, 1 or 2 | `wotsCounter`, `wotsSign` | a value whose least counter is 0, 1 or 2, found by the oracle; the search stopped at that counter and at the one after |
 | a one-time signature | `wotsSign`, `wotsPkFromSig` | a bit flipped, a signature cut short |
 | the one-time key from any bytes | `wotsPkFromSig` | a counter ground to 374, 375 or 376, fewer chain values |
 | a FORS signature | `forsSign`, `forsPkFromSig` | one tree or two |
 | the FORS key from any bytes | `forsPkFromSig` | any number of indices and of openings |
 | the digest, the position | `digest`, `position` | any lengths |
 | key generation | `keygen` | pruning heights 0 to 7 |
+| `sphincs.keygen` reads `b` | `keygen` | heights 0 to 7, each key made with either name of a profile set to `b` |
+| the parameters | the constants | each constant that both define, one by one |
 | the two profiles | `Profile.b`, `Profile.limit` | |
 | the first read of key generation | the first line of `keygen` | `b = 10` and `b = 20`; any other `b`, which `sphincs.keygen` refuses |
 | a seed of another length | the first line of `keygen` | 0 to 80 bytes: the specification reads it, `sphincs.keygen` refuses it |
 | the search of a randomizer | `randomizer` | any start, across the wrap at `2^(8N)`, any number of attempts |
+| the search of a randomizer at an edge | `randomizer` | a start whose top leaf is `2^b - 1` or `2^b`, found by the oracle, for `b` from 0 to 20 |
 | the randomizer of a signature | the first lines of `sign` | a key that keeps `2^13` to `2^20` top leaves |
 | the search inside `sphincs.sign` | `randomizer` | a first randomizer 1 to 4 below `2^(8N)` |
 | the top path of a signature | the last lines of `signLayer` | `b = 10` and `b = 20`, a key whose nodes are numbered |
@@ -60,7 +67,8 @@ Each row of `spec-property` is one function of the specification, on generated a
 | a message of another length | `sign` | 0 to 80 bytes |
 | one layer of a signature | `signLayer`, `verifyLayer` | |
 | the verifier | `verify` | parts a byte shorter or longer, any bytes, a layer signed at a digit sum of 339 or 341, the last bit of the top path flipped |
-| a part of another length | `verify` | a key, a message or a signature that is empty, cut, or twice as long; several at once |
+| a part of another length | `verify` | a key, a message or a signature that is empty, cut, or twice as long; several at once; the calls of Keccak-256 of `sphincs.verify` |
+| a signature of a message of another length | `verify` | 0 to 80 bytes, with a signature that `sphincs.sign` makes when `MSG_LEN` is that length |
 | a whole signature | `keygen`, `sign`, `verify` | pruning heights 2 to 5 |
 | the known answers of `formal/Tests/Spec.lean` | | the standard key and signature, made again by `sphincs.py` |
 
@@ -109,6 +117,98 @@ Reported as issue #89 on 2026-12-11; pull request #94 adds a vector that takes `
 - A test: a message whose `R0` lands in the kept leaves of the standard key, found in some 256 tries of the digest, as one more vector of `evm/gen.py` and one more `#guard` of `formal/Tests/Spec.lean`. Pull request #94 is the vector: with it `scripts/check.py` stops on the change above.
 - Three more changes of one line pass the same checks, each at the automated profile: P9, P11 and P12 of the seeded faults below.
 
+### 2. No driver compared a whole signature of the automated profile
+
+Finding 6 of the README.
+
+- Where: `slow-property`, and the properties of the automated profile in `spec-property`.
+- A key of the automated profile, `b = 20`, takes hours to make, and is made nowhere. Of an automated signature of `sphincs.sign` the properties read the randomizer, the length, the top path, and since `e1b1142` the top layer on a key whose top leaf is small: none compared the rest.
+- P15 below signs a zero FORS key at layer 0 of an automated signature, and leaves the rest as it was:
+
+      # In sign of evm/sphincs.py, after fors_sign.
+      if b == AUTOMATED:
+          M = bytes(N)
+
+  With P15 `scripts/check.py` and the unit tests pass, and so does every property of `e1b1142` in the five drivers.
+  The property below fails on its first case:
+
+      ✗ a whole signature of the automated profile is that of sphincs.py, on a key whose top nodes are numbered failed after 1 test and 0 shrinks.
+          the one-time signature of layer 0 differs from Spec.sign
+
+- Here: `a whole signature of the automated profile is that of sphincs.py, on a key whose top nodes are numbered`, of `slow-property`. `sphincs.sign` signs at `b = 20` for a key whose kept nodes are numbered, as in `the top path of a signature`, and the specification signs for the same key, given the sibling of each ancestor of the top leaf that `sphincs.sign` took; the two are compared part by part. Run alone, it took 122 s.
+- The signature is of a key made by hand, and no public key of a real automated key verifies it.
+
+### 3. No check holds the number of attempts of a search to the specification's
+
+Finding 7 of the README.
+
+- Where: `ATTEMPTS` of `evm/sphincs.py`; `bounded` of `oracle/spec.py`.
+- The two searches of `sphincs.py`, of a randomizer and of a counter, stop at `sphincs.ATTEMPTS`, read at the call. The oracle sets it for each search that it compares, so that the searches are held to the specification at any number of attempts, and no property read the value of `sphincs.py` itself.
+- At `2^31` a search for a counter, which takes one value in 2,017, fails with a chance below `e^(-10^6)`, and one for a randomizer below `e^(-2^21)` at the standard profile: a signer that stops there makes every signature that a run can make.
+- P16 makes `ATTEMPTS` of `sphincs.py` `2^31`, and L15 makes that of the specification `2^31`. Every property of `e1b1142` passes each. With P16 `scripts/check.py` and the unit tests pass. With L15 `lake build Proof.Spec.LiftSpec` builds, and `lake build Proof.Spec.BridgeSign` fails at lines 530 and 1524, where the attempts of the proofs, `2^32`, are held to `ATTEMPTS`. The property below fails each on its first case:
+
+      ✗ the parameters of the specification are those of sphincs.py failed after 1 test and 0 shrinks.
+          ATTEMPTS of the specification is 4294967296
+          === failed
+            lhs: some "2147483648"
+            rhs: some "4294967296"
+
+- Here: `the parameters of the specification are those of sphincs.py` holds every constant that both define, one by one: `N`, `K`, `A`, `V`, `W`, `T`, `MSG_LEN`, `SIG`, `ATTEMPTS`, the heights, the two profiles, `TAG`, `CONTEXT`, `FRAME` and the ten types of address.
+
+### 4. No check makes an automated key with `sphincs.keygen`
+
+Finding 8 of the README.
+
+- Where: `keygen` of `evm/sphincs.py`; `keygen` of `oracle/signer.py`.
+- `sphincs.keygen` refuses a `b` that is no profile, so the oracle makes the keys of the other properties with `sphincs.STANDARD` set to their `b` for the call.
+- A body of `keygen` that reads `STANDARD` where it should read `b` then makes the right key at every height that a property draws, and at the standard profile. It differs at the automated profile alone, whose key is made nowhere, here or upstream.
+- P17 builds the kept tree of `2^STANDARD` leaves at any profile, and P18 takes the root at the height of the standard profile. With each `scripts/check.py`, the unit tests and every property of `e1b1142` pass. The property below fails each on its first case, shrunk to a key of one leaf made under the name `AUTOMATED`:
+
+      ✗ sphincs.keygen reads b, not the names of the two profiles failed after 1 test and 4 shrinks.
+          forAll 0000000000000000000000000000000000000000000000000000000000000000
+          forAll 0
+          the key made with AUTOMATED set to 0: the specification gives e4c640ab…
+
+- Here: `sphincs.keygen reads b, not the names of the two profiles` makes each key twice, with either name set to `b`, and requires the key of the specification of both.
+
+### 5. No check gives `sphincs.verify` a signature of a message of another length
+
+Finding 9 of the README.
+
+- Where: the first line of `verify` in `evm/sphincs.py`.
+- P20 leaves out its check of the length of the message: `if len(pk) != 2 * N or len(sig) != SIG:`. A message of another length then reaches the digest, and the verifier refuses at the root any signature that was not made for it.
+- The properties gave `sphincs.verify` a message of another length only with a signature of another message (`the verifier, and its cost`), or with a signature of one byte repeated (`a part of another length is refused before any call`). `sphincs.sign` refuses such a message, as the specification does, so no signer of the repository makes a signature of one; the verifier on chain takes the message in two words of the call, 40 bytes always.
+- A signer without that check makes one, and P20 takes it, where `Spec.verify` refuses it before any call.
+- With P20 `scripts/check.py`, the unit tests and every property of `e1b1142` pass. The property below fails on its first case, at the empty message:
+
+      ✗ a signature of a message of another length is refused by both verifiers failed after 1 test and 2 shrinks.
+          a signature of 6772 bytes, which sphincs.verify at a MSG_LEN of 0 answers true
+          === failed
+            lhs: "true"
+            rhs: "false"
+
+  `a part of another length is refused before any call`, as changed for finding 6 below, fails it too, at its third case: `sphincs.verify` hashes an empty message 190 times before it refuses.
+- Here: `a signature of a message of another length is refused by both verifiers` has `sphincs.sign` sign the message with `MSG_LEN` set to its length for the call. It requires of `sphincs.verify` as it stands the answer of `Spec.verify`, and that `sphincs.verify` at that `MSG_LEN` take the signature, so that each case is a signature in all but its length.
+
+### 6. No check holds `sphincs.verify` to refuse a part of another length before it hashes
+
+Finding 10 of the README.
+
+- Where: the first line of `verify` in `evm/sphincs.py`.
+- P21 leaves out the check of the length of the key instead: `if len(m) != MSG_LEN or len(sig) != SIG:`. No answer changes, since a root of another length is equal to none, but `sphincs.verify` hashes the parts before it refuses them, where the specification refuses before any call.
+- `the verifier answers as the specification, hash by hash`, of `evm-property`, holds the hash inputs of `sphincs.verify` to those of the specification, but on calls of the verifier on chain, whose key and message are words of the call and have their lengths always.
+- With P21 `scripts/check.py`, the unit tests and every property of `e1b1142` pass. The property below, as changed here, fails at its third case:
+
+      ✗ a part of another length is refused before any call failed after 3 tests and 46 shrinks.
+          a key of 0 bytes, a message of 40, a signature of 6772
+          === failed
+            lhs: "false\t190"
+            rhs: "false\t0"
+
+- Here: `a part of another length is refused before any call` asked that of the specification alone. It now asks the oracle for the calls of Keccak-256 of `sphincs.verify` too, and requires none, as the specification makes none.
+
+Findings 6 to 10 of the README are holes of the checks, of the kind of its finding 3; none is a defect of the signer or of the verifier.
+
 ## Seeded faults
 
 Each fault was put in alone, the checks run, and the fault taken out.
@@ -148,6 +248,21 @@ Five more, each of one line, in what the driver did not run of `sphincs.py`:
 - P9, P11 and P12 showed at the automated profile alone, whose height changed from 18 to 20 in #90. The oracle makes those keys around the check of `keygen`, so the check never ran.
 - With P9 an automated key is derived as profile 2. With P11 there is no automated key. With P12 an automated signature is 5,628 bytes, and no verifier takes it. No vector is of that profile (finding 1), so the checks of the repository pass all three.
 
+Seven more, each of one line, put in `evm/sphincs.py` at `27c690a` on 2026-12-15. Each was run through the five drivers at 100 cases, and then `scripts/check.py` and the unit tests of `evm/test_sphincs.py`, the "Upstream" of this table.
+
+| | Fault | Upstream | The drivers |
+| --- | --- | --- | --- |
+| P13 | `wots_sign` searches its counter from 1 | passes `scripts/check.py`; three unit tests fail | `spec-property` fails: a one-time key whose least counter is 0, 1 or 2 |
+| P15 | an automated signature signs a zero FORS key at layer 0 | passes | `slow-property` fails: a whole signature of the automated profile (finding 2) |
+| P16 | the searches stop at `2^31` attempts | passes | `spec-property` fails: the parameters (finding 3) |
+| P17 | `keygen` builds the kept tree of `2^STANDARD` leaves at any profile | passes | `spec-property` fails: `sphincs.keygen` reads `b` (finding 4) |
+| P18 | `keygen` takes the root at the height of the standard profile | passes | `spec-property` fails: `sphincs.keygen` reads `b` (finding 4) |
+| P20 | `verify` does not check the length of the message | passes | `spec-property` fails: a signature of a message of another length (finding 5); a part of another length |
+| P21 | `verify` does not check the length of the key | passes | `spec-property` fails: a part of another length (finding 6) |
+
+- Every property that the table does not name passed each, in all five drivers. Of the properties named, `a part of another length is refused before any call` is of `e1b1142`, and is changed here for finding 6; the others were added here.
+- P13 signs as the specification unless the least counter of the value is 0, which it is for one value in 2,017. `a one-time key whose least counter is 0, 1 or 2` asks the oracle for such a value, and fails on its first case: the specification finds the counter 0, and `sphincs.wots_sign`, stopped at one attempt, finds none.
+
 ### In `formal/Scheme/Spec.lean`
 
 | | Fault | `spec-property` | `evm-property` |
@@ -177,6 +292,16 @@ Four more, each of one line:
 
 - The driver as it was could see none of them: key generation ran at heights 0 to 7, where `b` modulo 8 is `b`; nothing gave `sign` a message of another length, or `verify` an empty one; nothing read `Profile.b`.
 - They were not run against `evm-property`, nor against the build of `formal/`.
+
+Two more, put in at `27c690a` on 2026-12-15, each run through the five drivers at 100 cases and `lake build Proof.Spec.LiftSpec`:
+
+| | Fault | `spec-property` | The build of `formal/` |
+| --- | --- | --- | --- |
+| L14 | the search of a randomizer takes the top leaf `2^b` too | fails: the search of a randomizer at an edge of the kept leaves; the search of a randomizer, across the wrap; a whole signature | `LiftSpec` fails |
+| L15 | the searches stop at `2^31` attempts | fails: the parameters (finding 3) | `LiftSpec` builds; `BridgeSign` fails |
+
+- `evm-property`, `slow-property`, `hash-property` and `gate-property` passed each.
+- L14 shows when a search meets the top leaf `2^b` before a kept one. `the search of a randomizer at an edge of the kept leaves` asks the oracle for a start whose top leaf is `2^b - 1` or `2^b`, for `b` from 0 to 20, and failed at its second case. In this run two properties of `e1b1142` failed it as well, by their draws: `the search of a randomizer, across the wrap` at its 87th case, and `a whole signature` at its second.
 
 ## What was not found upstream
 

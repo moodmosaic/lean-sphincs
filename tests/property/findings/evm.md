@@ -23,6 +23,7 @@ The gas that Foundry measures is that of the frame plus 136, the call from its t
 | a selector one bit away, and a call with value, revert | a revert | 300 | pass |
 | the verifier answers as the specification, hash by hash | `Spec.verify` over Keccak-f[1600], `sphincs.verify`, the ABI decoder of Solidity, the gas model and the bound | 300 | pass |
 | bytes that must be zero, set in more than one place, are refused | `Spec.verify` on the signature as signed, the bound | 75 | pass |
+| each bit that must be zero, set alone, is refused | `Spec.verify` on the signature as signed, the bound | 75 | pass |
 | a signature at a counter of `2^16` or more is accepted | `Spec.verify`, `sphincs.verify`, the gas model | 75 | pass |
 | a signature at an offset of 256 or more is accepted | `Spec.verify`, the bound | 75 | pass |
 | a root one bit from the key's is refused | `Spec.verify`, `sphincs.verify` | 300 | pass |
@@ -46,9 +47,10 @@ The fourth property draws a key, a message, a change and an encoding:
 
 Half the cases pair a signature that would be accepted with one of the ten: an encoding shows on such a signature, and a change on call data that the decoder reads as written.
 
-Six properties make the calls that it does not:
+Seven properties make the calls that it does not:
 
 - It sets one byte that must be zero, in one field. `bytes that must be zero, set in more than one place` sets up to four after `P`, after the root or after `m`, one after each, or the same bytes after `P` and after `m`: the verifier shifts those two words to their first such byte and takes the `or`, and the same bytes would cancel in an exclusive or.
+- Both set whole bytes of any value. `each bit that must be zero, set alone` sets one bit alone after `P`, after the root and after `m`: the first after the part, the last of the word, and one drawn at random. A shift one bit too long leaves out the first, and shows on that bit alone.
 - It signs a layer again at the second or third counter, which is a few hundred. `a signature at a counter of 2^16 or more` signs it at the first counter from a start up to `2^32 - 2^13`: no signer returns such a counter, and the verifier must take it, at the gas of the model.
 - It puts at most 80 bytes between the head and the signature. `a signature at an offset of 256 or more` puts 96 to 2,079 there, so the offset word has a second byte, with the padding after the signature or without.
 - It draws whole selectors and calls statically. `a selector one bit away, and a call with value` flips each bit of the selector of a valid call, and sends 1 wei or more with it.
@@ -231,6 +233,20 @@ Seven more, each on a call that the properties above did not make. They were put
 - V16 changes no answer: the bytes are refused at the end. It shows in the hash inputs alone: with a byte set after `P` it stops at a digit sum of its own, after 179 hashes, where the generated verifier runs the 812 of the specification and then refuses. It is held to that only as the generated verifier; in another bytecode it passes, as the Geas verifier does.
 - V18 takes a code whose digits sum to 84, which is 340 less 256. The sum of 36 digits is 270 on average, and 84 is nearly seven standard deviations below: no search of `2^32` counters is likely to find one, so no signature shows it.
 - V14 and V15 are clauses written to refuse, and V17 and V19 change the dispatcher that the compiler writes: none is a slip of `evm/gen.py`. They are the calls that nothing tested.
+
+Two more, of one number each, that the sweep of the verifier in [sweeps.md](sweeps.md) made. They were put in the verifier at `27c690a` on 2026-12-15, built with `forge build`, and run as the generated verifier; `forge test` has 38 tests there.
+
+| | Fault | `forge test` | `evm-property`, 100 cases |
+| --- | --- | --- | --- |
+| V20 | the first bit after `P` is not checked: `shl(161, P)` for `shl(160, P)` | 10 fail | each bit that must be zero, set alone, is refused |
+| V21 | the first bit after `m` is not checked: `shl(65, m1)` for `shl(64, m1)` | 10 fail | each bit that must be zero, set alone, is refused |
+
+- Every other property of `evm-property` passes each: the fourth property and `bytes that must be zero, set in more than one place` set the first byte after `P` to `0x80` alone about once in 3,000.
+- The Foundry test flips each bit of the four words of a valid call, and fails ten tests on each: "a tampered call is accepted".
+- The property fails each on its first case, shrunk to the first bit:
+
+      ✗ each bit that must be zero, set alone, is refused failed after 1 test and 6 shrinks.
+          with bit 0 after P set the verifier gives ok 0000000000000000000000000000000000000000000000000000000000000001
 
 ## The Geas verifier of pull request #26
 
