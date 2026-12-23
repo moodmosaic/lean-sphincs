@@ -315,6 +315,13 @@ def decode (selector calldata : List UInt8) : Option Triple :=
 
 /-! ### A call of the verifier -/
 
+/-- The hashes of a verification that stops at the digit sum of a layer, and of one that reaches the root. -/
+def hashesToLayer : Nat → Nat
+  | 0 => 1 + K * (A + 1) + 1 + 1
+  | layer + 1 => hashesToLayer layer + (V * (W - 1) - T) + 1 + LAYERS.getD layer 0 + 1
+
+def hashesToRoot : Nat := hashesToLayer 2 + (V * (W - 1) - T) + 1 + LAYERS.getD 2 0
+
 structure Result where
   status : String
   output : List UInt8
