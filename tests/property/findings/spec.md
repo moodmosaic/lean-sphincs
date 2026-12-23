@@ -210,7 +210,53 @@ Finding 10 of the README.
 
 - Here: `a part of another length is refused before any call` asked that of the specification alone. It now asks the oracle for the calls of Keccak-256 of `sphincs.verify` too, and requires none, as the specification makes none.
 
-Findings 6 to 10 of the README are holes of the checks, of the kind of its finding 3; none is a defect of the signer or of the verifier.
+### 7. Since #120 no check holds the signer of `sphincs.py` to a known answer
+
+Finding 11 of the README. Found on 2026-12-23, at `395169f`; it stands there.
+
+- Where: `scripts/check.py`, `evm/test_sphincs.py` and `.github/workflows/ci.yml`; `evm/gen.py`, which #120 removed.
+- Up to `27c690a`, `scripts/check.py` made the vectors of the Foundry test again with `sphincs.keygen` and `sphincs.sign`, and said that they were stale when a change of the signer changed them: P2 to P6 of the seeded faults below.
+- #120 removed `evm/gen.py` with the generated verifier. The vectors of `evm/test/LeanSphincs.t.sol` are now bytes that no check makes again.
+- Of `sphincs.py`, `scripts/check.py` runs `verify` on the first vector. The unit tests run `keygen` and `sign` over mocks, and once whole at small parameters, where they require that the signature verifies and that signing again gives the same bytes.
+- So a signer that makes other keys or other signatures, which its own verifier takes, passes what the workflow runs. Four of those five faults do, each written again from its line of the table below and put alone in a clean export of `395169f`:
+
+  | | Fault | `scripts/check.py` | The unit tests, 12 | `wallet/key_derivation.py --check` |
+  | --- | --- | --- | --- | --- |
+  | P2 | the secrets of a FORS tree are read at the address of tree `c`, not of its first leaf | passes | pass | passes |
+  | P3 | the secrets do not depend on the seed | passes | pass | fails |
+  | P4 | the first randomizer does not depend on the secret `prf` | passes | fail: `test_sign_takes_first_randomizer`, of #94 | passes |
+  | P5 | the surrogates are read at the address of the keys | passes | pass | fails |
+  | P6 | the profile does not enter the key derivation | passes | pass | fails |
+
+      # In secrets of evm/sphincs.py.  The hash had "+ S" after the address.
+      return chunks(shake256(P + address, count * N), N)
+      $ python3 scripts/check.py
+      ok: evm/ bytecode and wrapper match asm/, formal/StatementsCheck.lean matches scripts/scheme.py, and formal/leanSphincs.lean imports every project module
+      $ python3 -m unittest discover -s evm
+      Ran 12 tests in 1.125s
+      OK
+      $ make -C evm test
+      Ran 1 test suite in 9.77s (9.75s CPU time): 41 tests passed, 0 failed, 0 skipped (41 total tests)
+
+- With P3 every secret of a key is a function of its public parameter `P`.
+- `wallet/key_derivation.py --check` makes three public keys of the standard profile with `sphincs.keygen` and looks for them in `wallet/key-derivation.md`: it fails P3, P5 and P6, which change a key. Neither the workflow, `scripts/check.py` nor the Makefile runs it; the open pull request #152 puts it in the workflow. Nothing holds a signature: P2 passes it too.
+- The vectors are still what the signer makes. `python_key0_0` to `python_key1_3`, made again on 2026-12-23 by `sphincs.py` at `395169f` from the seeds and the messages of `evm/gen.py` at `27c690a`, are the keys, the messages and the signatures of the Foundry test, byte for byte.
+- Here: `spec-property` fails each of the five at `395169f`, run against eight of its properties.
+
+  | | `spec-property` fails |
+  | --- | --- |
+  | P2 | a FORS signature of one tree or two; a whole signature; the known answers of `formal/Tests/Spec.lean` |
+  | P3 | the secrets of one SHAKE256 read; a FORS signature of one tree or two; key generation at any pruning height; one layer of a signature; a whole signature; the known answers |
+  | P4 | the randomizer of a signature of `sphincs.py`; a whole signature; the known answers |
+  | P5 | key generation at any pruning height; one layer of a signature; a whole signature; the known answers |
+  | P6 | key generation at any pruning height; the first read of key generation at the two profiles; one layer of a signature; a whole signature; the known answers |
+
+  `the known answers of formal/Tests/Spec.lean are those of sphincs.py` makes the standard key and signature of that file again with `sphincs.py`: a known answer of the signer, of the kind that the repository no longer checks.
+
+- Low in severity, and a hole of the checks as findings 1 to 6 are: the signer of the repository has none of these faults. `sphincs.py` made every vector that the verifier and the specification are tested on, though, and since #120 a change of it is held to nothing but its own verifier.
+- A test: the key and the signature of one seed and one message as bytes in `evm/test_sphincs.py`. `python_key0_0` is one, of the seed `09 … 09` at the standard profile; with the hashes of pycryptodome the two keys and the four signatures above take 8 s.
+
+Findings 6 to 11 of the README are holes of the checks, of the kind of its finding 3; none is a defect of the signer or of the verifier.
 
 At `395169f` a unit test fails the fault of each of findings 6 to 10 of the README.
 Pull request #140, merged on 2026-12-21 as `ccfec6c`, added the tests of findings 7, 9 and 10 of the README: the constants of `sphincs.py` read against `formal/Scheme/Spec.lean`, a message of another length in `verify`, and the lengths checked before any hash.
@@ -237,6 +283,7 @@ P1 and P7 to P12 were seeded again on `e9adf0e`, since pull request #80 rewrote 
 | P7 | the search of a randomizer starts one after the first | passes, nothing is stale; in the loop of `randomizer`, three unit tests fail | fails: the randomizer of a signature of `sphincs.py` (finding 1); the search inside `sphincs.sign`; in the loop, the search of a randomizer too |
 
 - For P2 to P6 `scripts/check.py` says that `evm/test/LeanSphincs.t.sol` is stale and to run `scripts/check.py --write`; after that and `evm/gen.py --measure` nothing fails. It says that the signer changed, not that it left the specification.
+  At `395169f` it says nothing of four of them: finding 7.
 - With P3 every secret of a key is a function of its public parameter `P`.
 - P7 passed a first run of `spec-property`: the search of the Python was inside its `sign`, and the property that compared the searches ran a copy of those lines in the oracle. The property of finding 1 was added for it. The search is now `sphincs.randomizer`, which that property runs.
 
