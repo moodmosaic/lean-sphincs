@@ -170,4 +170,51 @@ def gasAsModel (oracle : Oracle) (selector : List UInt8) :
       stages.chains === model.chains
       gas === model.frame
 
+/-- A frame with some gas: its answer, the gas it used, and whether it left
+the state and the substate as they were.  A halt is named. -/
+def callWithGas (oracle : Oracle) (calldata : List UInt8) (gas : Nat) :
+    TestT IO (Result × Bool) := do
+  let answer ← oracle.ask ["callgas", hex calldata, toString gas]
+  match answer.splitOn "\t" with
+  | [status, output, used, kept] =>
+    match unhex? output, used.toNat? with
+    | some output, some used =>
+      pure (⟨status, output, used, []⟩, kept = "1")
+    | _, _ => failWith s!"the oracle answered {answer.take 200}"
+  | _ => failWith s!"the oracle answered {answer.take 200}"
+
+/-- A call answers on exactly the gas that its frame uses, and the same on
+any more; on any less the frame runs out of gas, with no output and nothing
+changed.  The answer of a call is then not a matter of the gas it is sent
+with, once that is what it uses. -/
+def runsOnItsGas (oracle : Oracle) (selector : List UInt8) :
+    Property IO := propertyM do
+  let key ← forAll genKey
+  let m ← forAllWith hex genMessage
+  let (change, encoding) ← forAll genCase
+  let more ← forAll (Gen.frequency [(1, pure 1),
+    (2, Gen.nat (.constant 2 300)), (2, genNatBits 24)])
+  let less ← forAll (genNatBits 17)
+  pure do
+    let (triple, _) ← materialize oracle key m change
+    let calldata := encode selector triple encoding
+    let whole ← callVerifier oracle calldata
+    let used := whole.gas
+    cover 15 "the call is answered" (whole.status == "ok")
+    cover 15 "the call reverts" (whole.status == "revert")
+    for gas in [used, used + more] do
+      let (result, kept) ← callWithGas oracle calldata gas
+      ensure (result.status == whole.status && result.output == whole.output)
+        s!"with {gas} gas the verifier gives {showAnswer result}, and \
+          with a block's {showAnswer whole}"
+      result.gas === used
+      ensure kept s!"with {gas} gas the frame changed the state"
+    for gas in [used - 1, used - 1 - less % used] do
+      let (result, kept) ← callWithGas oracle calldata gas
+      ensure (result.status == "halt:OutOfGasError" && result.output == [])
+        s!"with {gas} gas, under the {used} of the call, the verifier \
+          gives {showAnswer result}"
+      result.gas === gas
+      ensure kept s!"with {gas} gas the frame changed the state"
+
 end EvmProperty
