@@ -32,10 +32,14 @@ Findings 1 and 2, the faults V1 to V21 and the section on pull request #26 are o
 | a root one bit from the key's is refused | `Spec.verify`, `sphincs.verify` | 100 | pass |
 | a refused call uses no more gas than the bound of the Foundry test | 81,200 | 100 | pass |
 | a refused call runs no more hashes than a verification | 900 | 100 | pass |
+| the gas of a frame is the most of its stage, less what its digest and digits save | a model of the gas of each stage, and the bound of 80,968 | 100 | pass |
+| a call answers on the gas that it uses, and runs out on any less | frames with the gas of the call, more and less | 25 | pass |
+| the gas of the vectors of the Foundry test, of the frame alone | 80,638 to 80,716, 23,237 and 188 | 1 | pass |
 | what the keys have signed is what the three verifiers take | a model of the signatures made (`Property/Evm/Game.lean`) | 1 script, 20 random sequences | pass |
 
 The rows are of a run of 100 cases on 2026-12-23, and of 20 random sequences of the scenario run apart; the properties that run 25 make a signature each for a call that the fourth does not draw.
 "The fourth property" below is `the verifier answers as the specification, hash by hash`.
+The three properties of the gas of a frame are in `Property/Evm/Gas.lean`; they were added at `5b2293d`, and [contract.md](contract.md) has their numbers, the model and the faults G20 to G22.
 
 The verifier takes one encoding of a call: the selector of `verify(bytes,bytes,bytes)`, the offsets `0x60`, `0xc0` and `0x120`, the lengths 40, 40 and 6,772, every byte of padding zero, 7,108 bytes in all, and no value.
 It reverts on any other before it hashes, and after that it does not revert: a signature refused at a digit sum or at the root returns false.
