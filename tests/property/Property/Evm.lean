@@ -322,13 +322,30 @@ where
     edits.foldl (fun bytes (k, value) =>
       bytes.modify (paddingAt.getD field 0 + k) fun _ => value) bytes
 
+/-- The call data with bytes of the padding after an argument set, each at
+a distance before the last byte of that padding. -/
+def setLast (field : Nat) (edits : List (Nat × UInt8))
+    (calldata : List UInt8) : List UInt8 :=
+  let last := paddingAt.getD field 0 + paddingOf (lengthOf field) - 1
+  edits.foldl (fun bytes (k, value) =>
+    bytes.modify (last - k) fun _ => value) calldata
+
 /-- A signature of the key, with bytes of padding set in more than one
 place: the verifier reverts.  The fourth property sets one such byte in one
-field. -/
+field.
+
+The verifier reads the padding after an argument as one word, shifted to its
+last byte, and joins the three with an `or`.  Two of them that are equal
+cancel in an exclusive or, so each case also sets the same bytes after each
+two of the three, counted from the end of the padding: after the signature
+it is 12 bytes, and after the key and the message 24. -/
 def dirtyBytes (oracle : Oracle) (selector : List UInt8) (bound : Option Nat) : Property IO := propertyM do
   let key ← forAll genKey
   let m ← forAllWith hex genMessage
   let dirty ← forAll genDirty
+  let value : Gen UInt8 := Gen.integral (.constant 1 255)
+  let tail ← forAll (Gen.list (.constant 1 4)
+    (Prod.mk <$> Gen.nat (.constant 0 (paddingOf SIG - 1)) <*> value))
   pure do
     cover 8 "the same bytes after the key and after the message"
       (match dirty with | .paired _ => true | _ => false)
@@ -350,6 +367,20 @@ def dirtyBytes (oracle : Oracle) (selector : List UInt8) (bound : Option Nat) : 
       ensure (result.gas + callOverhead ≤ bound)
         s!"the call uses {result.gas + callOverhead} gas, and the bound is {bound}"
       result.inputs.length === 0
+    -- The same bytes after each two of the three, counted from the last
+    -- byte of padding: the words that the verifier joins are then equal.
+    for (first, second) in [(0, 1), (0, 2), (1, 2)] do
+      let names := [first, second].map fun field =>
+        ["the key", "the message", "the signature"].getD field ""
+      let result ← callVerifier oracle
+        (setLast first tail (setLast second tail calldata))
+      ensure (result.status == "revert")
+        s!"with the bytes {tail} before the end of the padding after \
+          {names} the verifier gives {showAnswer result}"
+      if bound.isSome then
+        ensure (result.inputs.length == 0)
+          s!"with the bytes {tail} before the end of the padding after \
+            {names} the verifier runs {result.inputs.length} hashes"
 
 /-- The bits of padding, each set alone in a signature of the key: after
 each of the key, the message and the signature, the first, the last, and one
