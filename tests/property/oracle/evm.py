@@ -6,6 +6,22 @@
 #     callvalue <calldata> <wei>       The same for a call that is not static and carries that value.
 #     codecall <calldata> <word>       `<status> <output> <gas> <hashes>` of a call whose encoding hash of the
 #                                      bottom layer gives that word.
+#     stages <calldata>                `<status> <output> <gas> <kept>
+#                                      <dispatch> <trees> <chains> <hash
+#                                      inputs>`: whether the frame left the
+#                                      state and the substate as they were,
+#                                      the gas it had used when it took the
+#                                      call data, the gas of the 17 FORS
+#                                      trees, and of the chains of each
+#                                      one-time key, joined by `,`.
+#     callgas <calldata> <gas>         `<status> <output> <gas> <kept>` of a
+#                                      frame with that much gas.  A halt is
+#                                      named: `halt:OutOfGasError`.
+#     forks                            The forks of the execution specs, the
+#                                      oldest first.
+#     forkcall <fork> <calldata>       `<status> <output> <gas> <pc> <byte>`
+#                                      on that fork: where a halt was, and
+#                                      the byte of the code there.
 #     sign <key> <m>                   `<pk> <sig>`: a signature that the Python verifier accepts.
 #     rootbit <key> <m> <bit>          `<pk> <sig>`: signed as the key whose root differs in one bit, by that key.
 #     resign <key> <m> <sig> <layer> <total> <skip> <counter only>
@@ -34,7 +50,6 @@
 # place: what the repository records of the gas of its verifier is not its gas.
 
 import dataclasses
-import importlib
 import os
 import re
 import sys
@@ -44,22 +59,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import common  # noqa: E402
 import foundry  # noqa: E402
+import machine  # noqa: E402
 import signer  # noqa: E402
 from common import sphincs, tohex, unhex  # noqa: E402
-from ethereum_types.bytes import Bytes20, Bytes32  # noqa: E402
-from ethereum_types.numeric import U64, U256, Uint  # noqa: E402
 
-FORK = "ethereum.forks.prague"
-vm = importlib.import_module(FORK + ".vm")
-interpreter = importlib.import_module(FORK + ".vm.interpreter")
-state_module = importlib.import_module(FORK + ".state")
-fork_types = importlib.import_module(FORK + ".fork_types")
-exceptions = importlib.import_module(FORK + ".vm.exceptions")
-keccak_instruction = importlib.import_module(FORK + ".vm.instructions.keccak")
-
-CALLER = bytes.fromhex("ca" * 20)
+FORK = "prague"
+CALLER = machine.CALLER
 TARGET = bytes.fromhex("c0de" * 10)
-GAS = 30_000_000
+GAS = machine.GAS
 N = sphincs.N
 
 RUNTIME = os.path.join(common.ROOT, "evm", "bytecode", "leansphincs.hex")
@@ -71,96 +78,120 @@ else:
 SELECTOR = common.keccak256(b"verify(bytes,bytes,bytes)")[:4]
 
 
-def build(cls, values):
-    """An instance of a dataclass from the values it has fields for."""
-    return cls(**{field.name: values[field.name] for field in dataclasses.fields(cls)})
+def instructions(code):
+    """The program counters at which an instruction of `code` starts."""
+    pc, found = 0, []
+    while pc < len(code):
+        found.append(pc)
+        pc += 1 + (code[pc] - 0x5F if 0x60 <= code[pc] <= 0x7F else 0)
+    return found
 
 
-def call(data, value=0, code=None):
-    """A call of the verifier with `data`: status, output, gas used by its frame, hash inputs.
+def marks_of(code):
+    """Where the stages of the verifier start and end in its code, by the
+    instructions there, or nothing for a code that has not each once.
+
+    `verify`: the jump destination that the dispatcher reaches on call data
+    that it takes.  `fors`: the first instruction of the first FORS tree.
+    `roots`: the first after the last tree.  `chains`: the first instruction
+    of the 40 chains of a one-time key, after the copy of their starts.
+    `key`: the first after the last chain."""
+    patterns = {
+        "verify": "5b610144355f52",
+        "fors": "8160f61c6103ff16",
+        "roots": "505061017e606020",
+        "copy": "37",
+        "key": "505061034a606020",
+    }
+    starts = instructions(code)
+    found = {}
+    for name, pattern in patterns.items():
+        pattern = bytes.fromhex(pattern)
+        at = [pc for pc in starts if code[pc : pc + len(pattern)] == pattern]
+        if len(at) != 1:
+            return None
+        found[name] = at[0]
+    found["chains"] = found.pop("copy") + 1
+    return found
+
+
+MARKS = marks_of(CODE)
+
+
+@dataclasses.dataclass
+class Run:
+    """A frame of the verifier, run to its end."""
+
+    status: str
+    output: bytes
+    gas: int
+    inputs: list
+    # Whether the state and the substate are as before the frame.
+    kept: bool
+    watch: machine.Watch
+
+
+def frame(data, value=0, code=None, gas=GAS, fork=FORK, marks=()):
+    """A call of the verifier with `data`, with `gas` for its frame.
 
     The call is static.  With `value` it is not, and carries that many wei.  With `code`, the encoding hash of the
     bottom layer gives that word in the place of its own: the hash after the digest, the FORS trees and their
     roots."""
-    state = state_module.State()
+    m = machine.machine(fork)
+    accounts = {TARGET: (1, 0, CODE)}
     if value:
-        state_module.set_account(state, Bytes20(CALLER), fork_types.Account(Uint(0), U256(value), b""))
-    state_module.set_account(state, Bytes20(TARGET), fork_types.Account(Uint(1), U256(0), CODE))
-    block_env = build(
-        vm.BlockEnvironment,
-        {
-            "chain_id": U64(1),
-            "state": state,
-            "block_gas_limit": Uint(GAS),
-            "block_hashes": [],
-            "coinbase": Bytes20(bytes(20)),
-            "number": Uint(1000),
-            "time": U256(1_700_000_000),
-            "base_fee_per_gas": Uint(7),
-            "prev_randao": Bytes32(b"\x11" * 32),
-            "excess_blob_gas": U64(0),
-            "parent_beacon_block_root": Bytes32(b"\x22" * 32),
-        },
+        accounts[CALLER] = (0, value, b"")
+    state = machine.new_state(m, accounts)
+    root = m.state.state_root(state)
+    message = machine.message(
+        m, state, TARGET, CODE, data, gas, value, static=value == 0
     )
-    tx_env = build(
-        vm.TransactionEnvironment,
-        {
-            "origin": Bytes20(CALLER),
-            "gas_price": Uint(10),
-            "gas": Uint(GAS),
-            "access_list_addresses": set(),
-            "access_list_storage_keys": set(),
-            "transient_storage": state_module.TransientStorage(),
-            "blob_versioned_hashes": (),
-            "authorizations": (),
-            "index_in_block": Uint(0),
-            "tx_hash": None,
-            "traces": [],
-        },
-    )
-    message = build(
-        vm.Message,
-        {
-            "block_env": block_env,
-            "tx_env": tx_env,
-            "caller": Bytes20(CALLER),
-            "target": Bytes20(TARGET),
-            "current_target": Bytes20(TARGET),
-            "gas": Uint(GAS),
-            "value": U256(value),
-            "data": data,
-            "code_address": Bytes20(TARGET),
-            "code": CODE,
-            "depth": Uint(0),
-            "should_transfer_value": value > 0,
-            "is_static": value == 0,
-            "accessed_addresses": {Bytes20(CALLER), Bytes20(TARGET)},
-            "accessed_storage_keys": set(),
-            "disable_precompiles": False,
-            "parent_evm": None,
-        },
-    )
+    warm = machine.warmed(message)
     inputs = []
-    real = keccak_instruction.keccak256
 
-    def logging(preimage):
-        inputs.append(bytes(preimage))
+    def on_hash(preimage):
+        inputs.append(preimage)
         if code is not None and len(inputs) == sphincs.K * (sphincs.A + 1) + 3:
             return code
-        return real(preimage)
+        return None
 
-    keccak_instruction.keccak256 = logging
-    try:
-        evm = interpreter.process_message(message)
-    finally:
-        keccak_instruction.keccak256 = real
-    if evm.error is None:
-        status = "ok"
-    elif isinstance(evm.error, exceptions.Revert):
-        status = "revert"
-    else:
-        status = "halt"
-    return status, bytes(evm.output), GAS - int(evm.gas_left), inputs
+    watch = machine.Watch(marks)
+    evm = machine.watched(
+        lambda: m.interpreter.process_message(message), watch, on_hash, m
+    )
+    kept = (
+        m.state.state_root(state) == root
+        and machine.substate_of(evm) == (0, 0, 0)
+        and machine.warmed(evm) == warm
+    )
+    status = machine.status_of(evm.error)
+    used = gas - int(evm.gas_left)
+    return Run(status, bytes(evm.output), used, inputs, kept, watch)
+
+
+def call(data, value=0, code=None):
+    """`frame` with all the gas of a block: status, output, gas used by the
+    frame, hash inputs.  The status is ok, revert or halt."""
+    run = frame(data, value, code)
+    return run.status.split(":")[0], run.output, run.gas, run.inputs
+
+
+def stages(data):
+    """`frame`, and the gas of its stages: what the frame had used at
+    `verify`, what the 17 FORS trees used, and what the chains of each
+    one-time key used.  A stage that the frame did not reach and leave is
+    missing."""
+    if MARKS is None:
+        raise ValueError("the stages of this bytecode are not known")
+    run = frame(data, marks=MARKS.values())
+    at = run.watch.at
+    dispatch = at.get(MARKS["verify"], [None])[0]
+    fors = None
+    if MARKS["roots"] in at:
+        fors = at[MARKS["roots"]][0] - at[MARKS["fors"]][0]
+    starts, ends = at.get(MARKS["chains"], []), at.get(MARKS["key"], [])
+    chains = [end - start for start, end in zip(starts, ends)]
+    return run, dispatch, fors, chains
 
 
 def join(inputs):
@@ -215,6 +246,38 @@ def answer(words):
         case ["codecall", data, word]:
             status, output, gas, inputs = call(unhex(data), code=unhex(word))
             return "\t".join([status, tohex(output), str(gas), str(len(inputs))])
+        case ["stages", data]:
+            run, dispatch, fors, chains = stages(unhex(data))
+            return "\t".join([
+                run.status,
+                tohex(run.output),
+                str(run.gas),
+                "1" if run.kept else "0",
+                "-" if dispatch is None else str(dispatch),
+                "-" if fors is None else str(fors),
+                ",".join(map(str, chains)) or "-",
+                join(run.inputs),
+            ])
+        case ["callgas", data, gas]:
+            run = frame(unhex(data), gas=int(gas))
+            return "\t".join([
+                run.status,
+                tohex(run.output),
+                str(run.gas),
+                "1" if run.kept else "0",
+            ])
+        case ["forks"]:
+            return "\t".join(machine.forks())
+        case ["forkcall", fork, data]:
+            run = frame(unhex(data), fork=fork)
+            at = run.watch.fault
+            return "\t".join([
+                run.status,
+                tohex(run.output),
+                str(run.gas),
+                "-" if at is None else str(at),
+                "-" if at is None or at >= len(CODE) else str(CODE[at]),
+            ])
         case ["figures"]:
             return figures()
         case ["sign", name, m]:
