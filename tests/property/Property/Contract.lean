@@ -20,7 +20,9 @@ number of those statements is held to what they do:
   by what EXTCODEHASH gives for it;
 * a caller that holds 82,353 gas before a static call of the warm verifier
   forwards 80,968, the most that a frame of the verifier uses, and one that
-  holds a gas less forwards less.
+  holds a gas less forwards less;
+* from Shanghai on every fork gives the same answer for the same gas, and
+  before it none runs the first `PUSH0`.
 
 ```
 lake exe contract-property        # 100 cases of each.
@@ -453,6 +455,50 @@ def forwarding (s : Setup) : Property IO := propertyM do
           status === "halt:OutOfGasError"
     | _ => failWith s!"the oracle answered {answer.take 200}"
 
+/-- Every fork from Shanghai on gives the answer of Prague for a call, in
+the same gas, and runs the initcode as it; every fork before halts at the
+first `PUSH0`, which it does not have: the second instruction of the
+verifier, and in the initcode the instruction at 10, or at 15 with value. -/
+def onForks (s : Setup) : Property IO := propertyM do
+  let call ← forAll (genCall s)
+  let value ← forAll genValue
+  let appended ← forAllWith hex genFew
+  pure do
+    let calldata ← callData s call
+    let direct ← callVerifier s.oracle calldata
+    let first := s.forks.idxOf "shanghai"
+    ensure (first < s.forks.length && s.forks.contains "prague")
+      s!"the execution specs have the forks {s.forks}"
+    cover 30 "a call that is answered" (direct.status == "ok")
+    cover 10 "a call that reverts" (direct.status == "revert")
+    cover 10 "the initcode with value" (value ≠ 0)
+    for (name, i) in s.forks.zipIdx do
+      annotate name
+      let answer ← s.oracle.ask ["forkcall", name, hex calldata]
+      let init ← s.oracle.ask ["init", name, toString value, "100000",
+        "0", hex appended, "-"]
+      match answer.splitOn "\t", init.splitOn "\t" with
+      | [status, output, gas, pc, byte],
+          [made, code, used, kept, initPc, initByte] =>
+        kept === "1"
+        if i ≥ first then
+          [status, output, gas, pc, byte] === [direct.status,
+            hex direct.output, toString direct.gas, "-", "-"]
+          if value = 0 then
+            ensure (unhex? code == some s.runtime)
+              s!"on {name} the initcode returns other bytes"
+            [made, used, initPc] === ["ok", toString initGas, "-"]
+          else
+            [made, code, used, initPc] ===
+              ["revert", "-", toString valueGas, "-"]
+        else
+          [status, output, pc, byte] ===
+            ["halt:InvalidOpcode", "-", "1", "95"]
+          [made, code, used, initPc, initByte] === ["halt:InvalidOpcode",
+            "-", "100000", if value = 0 then "10" else "15", "95"]
+      | _, _ => failWith s!"the oracle answered {answer.take 200}, \
+          {init.take 200}"
+
 end ContractProperty
 
 open ContractProperty in
@@ -480,6 +526,7 @@ def main (args : List String) : IO UInt32 := do
     forks := (← oracle.askIO ["forks"]).splitOn "\t" }
   -- The number of cases from which a run is asked the share of each kind.
   let long := 300
+  let quarter := max 25 (cases / 4)
   let ok ← checkGroup "contract" [
     ("a frame of the initcode returns the verifier for 2,180 gas, and \
       reverts for 20 with value",
@@ -492,5 +539,8 @@ def main (args : List String) : IO UInt32 := do
       ((codeHash s).withTests cases).withCoverFrom long),
     ("a caller forwards the gas of EIP-150: 82,353 held is the least that \
       forwards 80,968",
-      ((forwarding s).withTests cases).withCoverFrom long)] select
+      ((forwarding s).withTests cases).withCoverFrom long),
+    ("every fork from Shanghai on answers as Prague, and none before runs \
+      PUSH0",
+      ((onForks s).withTests quarter).withCoverFrom long)] select
   pure (if ok then 0 else 1)
