@@ -20,8 +20,9 @@ calls:
   to the same arguments;
 * calls that no signer and no encoder makes: bytes of padding set in more
   than one place, or one bit of them alone, each bit of the selector and of
-  the head flipped alone, a counter of `2^16` or more, the arguments in
-  another order, a call with value, and a code in the place of a hash.
+  the head flipped alone, the same bits flipped in two words of the head, a
+  counter of `2^16` or more, the arguments in another order, a call with
+  value, and a code in the place of a hash.
 
 The inputs of every KECCAK256 that the verifier runs are compared with the
 Keccak-256 inputs of `Spec.verify`, so a byte that the verifier hashes and
@@ -569,6 +570,49 @@ def headBits (oracle : Oracle) (selector calldata : List UInt8)
       s!"a bit flipped alone, and the verifier does not revert at once: \
         {"; ".intercalate taken.reverse}"
 
+/-- Bits of a word of the head: any of the 256, or of its last two bytes,
+where the canonical values have theirs. -/
+def genWordBits : Gen (List Nat) :=
+  List.eraseDups <$> Gen.list (.constant 1 4) (Gen.frequency [
+    (1, Gen.nat (.constant 240 255)), (1, Gen.nat (.constant 0 255))])
+
+/-- The same bits flipped in more than one word of the head of a valid call:
+in each two of the six, and in a set of them that is drawn.  The verifier
+reverts on each, before it hashes.
+
+It joins what each word differs by with an `or`.  With an exclusive or in
+that place the same difference in two words cancels, and the call is answered
+as the valid one; the gas is the same.  Every other property changes one
+word of the head, or moves the arguments, which changes the three offsets by
+different bits. -/
+def headPairs (oracle : Oracle) (selector calldata : List UInt8)
+    (bound : Option Nat) : Property IO := propertyM do
+  let bits ← forAll genWordBits
+  let drawn ← forAll (Gen.list (.constant 3 6) (Gen.nat (.constant 0 5)))
+  pure do
+    let several := drawn.eraseDups
+    cover 20 "the same bits in four or in six words"
+      (several.length = 4 || several.length = 6)
+    cover 20 "a bit in the last two bytes of a word" (bits.any (· ≥ 240))
+    cover 20 "a bit above the last two bytes of a word" (bits.any (· < 240))
+    let pairs := (List.range 6).flatMap fun i =>
+      ((List.range 6).filter (· > i)).map fun j => [i, j]
+    for words in pairs ++ [several] do
+      let names := words.map fun i => (headWords.getD i (0, "")).2
+      let changed := words.foldl (fun data i =>
+        bits.foldl (fun data bit =>
+          flipFrom data (headWords.getD i (0, "")).1 bit) data) calldata
+      ensure (decode selector changed).isNone
+        s!"`decode` takes a call with bits {bits} flipped in {names}"
+      let result ← callVerifier oracle changed
+      ensure (result.status == "revert")
+        s!"with bits {bits} flipped in {names} the verifier gives \
+          {showAnswer result}"
+      if bound.isSome then
+        ensure (result.inputs.length == 0)
+          s!"with bits {bits} flipped in {names} the verifier runs \
+            {result.inputs.length} hashes before it reverts"
+
 /-- A code of `V` digits whose sum the verifier must refuse or take: the target less 256 or 128, which a sum
   kept in one byte would take for it; next to the target; the target; every digit 0 or every digit 15; any.  And
   any bits after it. -/
@@ -654,6 +698,9 @@ def main (args : List String) : IO UInt32 := do
         ((entry oracle valid).withTests cases).withCoverFrom long),
       ("each bit of the selector and of the head, flipped alone, reverts",
         (headBits oracle selector valid none).withTests 1),
+      ("the same bits, flipped in more than one word of the head, revert",
+        ((headPairs oracle selector valid none).withTests
+          cases).withCoverFrom long),
       ("the verifier answers as the specification, hash by hash",
         (((answersAsSpec oracle selector none).withTests cases).withCoverFrom long).withShrinks slow),
       ("bytes of padding, set in more than one place, revert",
@@ -680,6 +727,9 @@ def main (args : List String) : IO UInt32 := do
       ((entry oracle valid).withTests cases).withCoverFrom long),
     ("each bit of the selector and of the head, flipped alone, reverts",
       (headBits oracle selector valid (some bound)).withTests 1),
+    ("the same bits, flipped in more than one word of the head, revert",
+      ((headPairs oracle selector valid (some bound)).withTests
+        cases).withCoverFrom long),
     ("the verifier answers as the specification, hash by hash",
       (((answersAsSpec oracle selector (some bound)).withTests cases).withCoverFrom long).withShrinks slow),
     ("bytes of padding, set in more than one place, revert",
