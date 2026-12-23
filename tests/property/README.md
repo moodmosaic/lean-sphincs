@@ -2,20 +2,21 @@
 
 Property tests of leanSPHINCS, written with [lean-hedgehog](https://github.com/hedgehogqa/lean-hedgehog).
 A driver generates inputs, runs the Lean specification over Keccak-f[1600], and requires the same answer of the Python signer or the EVM verifier.
-One more holds the key derivation of the wallet to its document.
+One more holds the key derivation of the wallet to its document, and another runs the verifier as a contract: its constructor, the check of its code hash, a caller that forwards gas, and the forks.
 
 ## Drivers
 
-| Driver            | Holds                                                   | To                                                  | 100 cases  |
-| ----------------- | ------------------------------------------------------- | --------------------------------------------------- | ---------- |
-| `hash-property`   | `Scheme/Keccak.lean`, `Scheme/Shake.lean`               | hashlib, pycryptodome, FIPS 202                     | 10 s       |
-| `spec-property`   | each function of `Scheme/Spec.lean`, and its signer     | `evm/sphincs.py`; `scripts/scheme.py` for the costs | 12 min 6 s |
-| `evm-property`    | the answer, the hash inputs and the gas of the verifier | `Spec.verify`, `evm/sphincs.py`, the Foundry test   | 9 min 46 s |
-| `wallet-property` | `wallet/key_derivation.py`                              | `wallet/key-derivation.md`, BIP-39, SLIP-0010       | 6 s        |
+| Driver              | Holds                                                     | To                                                  | 100 cases   |
+| ------------------- | --------------------------------------------------------- | --------------------------------------------------- | ----------- |
+| `hash-property`     | `Scheme/Keccak.lean`, `Scheme/Shake.lean`                 | hashlib, pycryptodome, FIPS 202                     | 10 s        |
+| `spec-property`     | each function of `Scheme/Spec.lean`, and its signer       | `evm/sphincs.py`; `scripts/scheme.py` for the costs | 12 min 6 s  |
+| `evm-property`      | the answer, the hash inputs and the gas of the verifier   | `Spec.verify`, `evm/sphincs.py`, the Foundry test   | 11 min 21 s |
+| `wallet-property`   | `wallet/key_derivation.py`                                | `wallet/key-derivation.md`, BIP-39, SLIP-0010       | 6 s         |
+| `contract-property` | the initcode, the code hash of the library, forwarded gas | the statements of #154, EIP-150, EXTCODEHASH        | 40 s        |
 
 `slow-property` runs the key generation and the signer of `Scheme/Spec.lean` at the standard profile, `b = 10`, against the same two; and the signer at the automated profile, `b = 20`, on a key whose top nodes are numbered, against `sphincs.sign`: one case of each, 4 min 7 s.
 
-The times are of runs on 2026-12-23 on `395169f`, the three long ones side by side.
+The times are of runs on 2026-12-23 on `395169f`, the three long ones side by side; those of `evm-property` and `contract-property` are of runs at `5b2293d`, one after the other.
 The verifier is the Geas one of #120, `evm/asm/main.eas`, whose bytecode the repository commits.
 
 ## Start here
@@ -42,6 +43,8 @@ lake exe spec-property
 lake exe evm-property
 lake exe evm-property 300                                    # another number of cases
 lake exe wallet-property
+(cd ../../evm && forge build)                                # once: the library, as contract-property runs it
+lake exe contract-property
 lake exe slow-property                                       # the standard profile, and an automated signature
 ```
 
@@ -72,11 +75,13 @@ A report gives the share of each kind of case. The minimums of those shares are 
 | 11 | Since #120 no check holds the signer of `sphincs.py` to a known answer                          | stands; covered here                |
 | 12 | The Foundry test of the Geas verifier passes nine wrong verifiers                               | stands; covered here                |
 | 13 | The check of `wallet/key_derivation.py` passes five wrong derivations                           | stands; covered here                |
+| 14 | The Foundry test passes a library that checks the size of the code and not its hash             | stands; covered here                |
 
 Findings 4 and 5 were properties in a group that must fail, of the driver `gate-property`, which went with the record; [findings/gate.md](findings/gate.md) keeps them. Findings 3 and 6 to 10 were each a seeded fault that the checks of the repository passed; those of 6 to 10 passed every property of `e1b1142` as well.
 At `395169f` the unit tests of `evm/test_sphincs.py` fail every one of those faults but P9, of finding 3: an automated key derived as another profile.
 So was finding 2, until #72; #120 has since replaced the verifier of that finding with the Geas one, which takes a single encoding of a call.
 Findings 6 to 10 are in [findings/spec.md](findings/spec.md), with the property that fails each, and finding 13 is in [findings/wallet.md](findings/wallet.md).
+[findings/contract.md](findings/contract.md) holds the statements that pull request #154 proves of the two bytecodes to the execution specs, which contradict none; it has finding 14, and eleven seeded faults, each of which fails a property.
 Of 55 faults seeded in the signer, the specification and the generated verifier, the drivers caught each at 100 cases. Of 18 seeded in the Geas verifier at `395169f`, each fails a property on the call that it changes, and nine pass the 41 tests of Foundry: finding 12. Two of the first fourteen failed the gas of the vectors alone, until the properties that flip the bits of the head were added. Of five seeded in the wallet and one in its document, each fails `wallet-property`. [findings/](findings/) lists them.
 Sweeps of one-line mutants of the three, screened and sampled through the drivers, found findings 9 and 10 and two faults of the verifier that `forge test` fails; [findings/sweeps.md](findings/sweeps.md) records what else they found.
 No disagreement was found between the three on what a signature is, nor between the wallet, its document and the standards that the document cites.
