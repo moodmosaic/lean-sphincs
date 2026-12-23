@@ -46,6 +46,11 @@ root = "Property.Evm"
 name = "wallet-property"
 root = "Property.Wallet"
 
+# The library of evm/src/ is run as `forge build` in evm/ compiled it.
+[[lean_exe]]
+name = "contract-property"
+root = "Property.Contract"
+
 # Two minutes a case.
 [[lean_exe]]
 name = "slow-property"
