@@ -34,7 +34,8 @@ def shake256(data, length):
     return hashlib.shake_256(data).digest(length)
 
 
-# The two names are looked up by sphincs.py at every call, as evm/gen.py relies on: its scheme runs on native hashes.
+# sphincs.py looks the two names up at every call, so its scheme runs on
+# native hashes.
 sphincs.keccak256 = keccak256
 sphincs.shake256 = shake256
 

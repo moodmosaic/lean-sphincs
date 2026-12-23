@@ -827,8 +827,9 @@ def layerSignature (oracle : Oracle) : Property IO := propertyM do
 
 /-- The known answers of `formal/Tests/Spec.lean` for the standard profile are what `sphincs.py` makes today.
 
-The Foundry vectors are generated, and `scripts/check.py` says when they are stale; these are written in a Lean
-source, and nothing else reads them again. -/
+`forge test` runs the Foundry vectors on the verifier, and `scripts/check.py`
+the first of them on `sphincs.py`; these are written in a Lean source, and
+nothing else reads them again. -/
 def leanVectors (oracle : Oracle) : Property IO := propertyM do
   pure do
     let answer ← oracle.ask ["leanvectors"]

@@ -13,26 +13,28 @@
 #     resignfrom <key> <m> <sig> <layer> <start>
 #                                      The same at the first counter from `start` on whose digits sum to the target.
 #     verify <pk> <m> <sig>            `<true|false> <hash inputs>` of `sphincs.verify`.
-#     vector <i>, rejected <i>         A vector of evm/test/LeanSphincs.t.sol: `<label> <pk> <m> <sig> <gas>`.
+#     vector <i>, rejected <i>         A vector of the Foundry test,
+#                                      evm/test/LeanSphincs.t.sol:
+#                                      `<label> <pk> <m> <sig>`.
 #     counts                           How many vectors of each kind there are.
-#     model <pk> <m> <sig>             The gas that evm/gas.json's model gives a signature whose sums are right.
-#     bound                            `<recomputed> <recorded>`: the most the model gives, and evm/gas.json's.
-#     gasjson                          `<figure>=<1|0>` for the other figures of evm/gas.json, 1 where it is the
-#                                      scheme's or the vectors'; and `refused=<gas>`, a call refused at the digit
-#                                      sum of the bottom layer.
-#     digitsum <word>                  `<lanes> <plain>`: evm/gen.py's sum of V digits in lanes, and one by one.
+#     figures                          `<name>=<number>` each: `calldata`, the
+#                                      bytes of a call in scripts/scheme.py;
+#                                      `bound`, the gas under which the Foundry
+#                                      test holds each vector it accepts;
+#                                      `least` and `most`, the gas that
+#                                      README.md records as measured.
 #
 # Bytes are in hexadecimal, `-` for none.  A key is named as `signer.py` says.
 #
-# The bytecode is the one `forge build` leaves in evm/out, built as evm/foundry.toml says.
-# The fork is Cancun, the `evm_version` of evm/foundry.toml.
+# The bytecode is evm/bytecode/leansphincs.hex, which `make build` assembles
+# from evm/asm/main.eas.
+# The fork is Prague, the `evm_version` of evm/foundry.toml.
 #
 # `LEANSPHINCS_VERIFIER_RUNTIME` names a file of another runtime bytecode with the same interface, to run in its
-# place: the gas of evm/gas.json is not its gas.
+# place: what the repository records of the gas of its verifier is not its gas.
 
 import dataclasses
 import importlib
-import json
 import os
 import re
 import sys
@@ -46,7 +48,7 @@ from common import sphincs, tohex, unhex  # noqa: E402
 from ethereum_types.bytes import Bytes20, Bytes32  # noqa: E402
 from ethereum_types.numeric import U64, U256, Uint  # noqa: E402
 
-FORK = "ethereum.forks.cancun"
+FORK = "ethereum.forks.prague"
 vm = importlib.import_module(FORK + ".vm")
 interpreter = importlib.import_module(FORK + ".vm.interpreter")
 state_module = importlib.import_module(FORK + ".state")
@@ -59,16 +61,13 @@ TARGET = bytes.fromhex("c0de" * 10)
 GAS = 30_000_000
 N = sphincs.N
 
-ARTIFACT = os.path.join(common.ROOT, "evm", "out", "LeanSphincs.sol", "LeanSphincs.json")
+RUNTIME = os.path.join(common.ROOT, "evm", "bytecode", "leansphincs.hex")
 OTHER = os.environ.get("LEANSPHINCS_VERIFIER_RUNTIME")
 if OTHER:
     CODE = open(OTHER, "rb").read()
-elif os.path.exists(ARTIFACT):
-    CODE = bytes.fromhex(json.load(open(ARTIFACT))["deployedBytecode"]["object"][2:])
 else:
-    sys.exit("evm/out has no LeanSphincs.json: run `forge build` in evm/ first")
-SELECTOR = common.keccak256(b"verify(bytes32,bytes32,bytes32,bytes32,bytes)")[:4]
-GAS_JSON = json.load(open(os.path.join(common.ROOT, "evm", "gas.json")))
+    CODE = bytes.fromhex(open(RUNTIME).read())
+SELECTOR = common.keccak256(b"verify(bytes,bytes,bytes)")[:4]
 
 
 def build(cls, values):
@@ -112,6 +111,7 @@ def call(data, value=0, code=None):
             "access_list_storage_keys": set(),
             "transient_storage": state_module.TransientStorage(),
             "blob_versioned_hashes": (),
+            "authorizations": (),
             "index_in_block": Uint(0),
             "tx_hash": None,
             "traces": [],
@@ -135,6 +135,7 @@ def call(data, value=0, code=None):
             "is_static": value == 0,
             "accessed_addresses": {Bytes20(CALLER), Bytes20(TARGET)},
             "accessed_storage_keys": set(),
+            "disable_precompiles": False,
             "parent_evm": None,
         },
     )
@@ -169,27 +170,29 @@ def join(inputs):
 
 
 def read_vectors():
-    text = open(os.path.join(common.ROOT, "evm", "test", "LeanSphincs.t.sol")).read()
-    word = r"0x(\w{64})"
-    accepted = re.findall(
-        rf'check\("(\w+)", {word}, {word}, {word}, {word},\s*hex"(\w+)"\)', text
+    path = os.path.join(common.ROOT, "evm", "test", "LeanSphincs.t.sol")
+    text = open(path).read()
+    part = r'hex"(\w+)"'
+    triple = rf"{part}, {part},\s*{part}"
+    # The first vector is a function of the test, which `scripts/check.py`
+    # reads too.
+    first = re.findall(
+        rf"pk = {part};\s*message = {part};\s*sig = {part};", text
     )
+    assert len(first) == 1
+    accepted = [("python_key0_0", *first[0])]
+    accepted += re.findall(rf'check\("(\w+)", {triple}\)', text)
     refused = re.findall(
-        rf'refused\(abi\.encodeCall\(v\.verify, \({word}, {word}, {word}, {word},\s*hex"(\w+)"\)\), '
+        rf"refused\(abi\.encodeCall\(v\.verify, \({triple}\)\), "
         rf'"(\w+): accepted"\)',
         text,
     )
 
-    def triple(P, root, m0, m1, sig):
-        P, root, m0, m1 = (bytes.fromhex(x) for x in (P, root, m0, m1))
-        return P[:N] + root[:N], m0 + m1[:sphincs.MSG_LEN - 32], bytes.fromhex(sig)
+    def parts(words):
+        return tuple(bytes.fromhex(word) for word in words)
 
-    # Foundry runs the tests in the order of their names, and evm/gas.json lists the gas in that order.
-    accepted = sorted((label, *triple(*rest)) for label, *rest in accepted)
-    gas = GAS_JSON["execution_gas_of_each_vector"]
-    assert len(gas) == len(accepted)
-    accepted = [(*vector, g) for vector, g in zip(accepted, gas)]
-    refused = [(label, *triple(*rest), 0) for *rest, label in refused]
+    accepted = [(label, *parts(rest)) for label, *rest in accepted]
+    refused = [(label, *parts(rest)) for *rest, label in refused]
     return accepted, refused
 
 
@@ -197,80 +200,32 @@ ACCEPTED, REFUSED = read_vectors()
 
 
 def show_vector(vector):
-    label, pk, m, sig, gas = vector
-    return "\t".join([label, tohex(pk), tohex(m), tohex(sig), str(gas)])
+    label, pk, m, sig = vector
+    return "\t".join([label, tohex(pk), tohex(m), tohex(sig)])
 
 
-# The gas model of evm/gas.json.
+# What the repository records of a call.
 
 
-def model(pk, m, sig):
-    """base + the cost of each digit, as `fit_gas_bound` of evm/gen.py fitted them."""
-    fitted = GAS_JSON["execution_gas_model"]
-    counts = signer.digit_counts(pk, m, sig)
-    return fitted["base"] + sum(cost * count for cost, count in zip(fitted["digit_costs"], counts))
+def figures():
+    """The bytes of a call, and the gas of one that is accepted.
 
-
-def bound(pick=max):
-    """The most the model gives, or the least: per layer, the best V digits of sum T, found over every sum."""
-    fitted = GAS_JSON["execution_gas_model"]
-    cost = fitted["digit_costs"]
-    best = {0: 0}
-    for _ in range(sphincs.V):
-        following = {}
-        for total, value in best.items():
-            for digit in range(sphincs.W):
-                if total + digit <= sphincs.T:
-                    candidate = value + cost[digit]
-                    following[total + digit] = pick(candidate, following.get(total + digit, candidate))
-        best = following
-    return fitted["base"] + 3 * best[sphincs.T]
-
-
-def gas_figures():
-    """The figures of evm/gas.json that are not a gas of the verifier, and the order of those that are.
-
-    The parameters and the sizes are those of sphincs.py and of scripts/scheme.py.  The zero bytes are counted
-    again in the call data of each accepted vector.  The sample of 1,000 signatures lies within what the model
-    gives, and a call refused at a digit sum costs more at each layer, and no more than the bound."""
-    calls = [
-        SELECTOR
-        + pk[:N].ljust(32, b"\0")
-        + pk[N:].ljust(32, b"\0")
-        + m[:32]
-        + m[32:].ljust(32, b"\0")
-        + (0xA0).to_bytes(32, "big")
-        + len(sig).to_bytes(32, "big")
-        + sig
-        + bytes(-len(sig) % 32)
-        for _, pk, m, sig, _ in ACCEPTED
-    ]
-    sample = GAS_JSON["execution_gas_sample"]
-    refused = GAS_JSON["execution_gas_of_invalid_digit_sums"]["of_each_layer"]
-    figures = {
-        "n, layers, fors, wots": [GAS_JSON[name] for name in ("n", "layers", "fors", "wots")]
-        == [N, list(sphincs.LAYERS[::-1]), [sphincs.K, sphincs.A], [sphincs.V, sphincs.W, sphincs.T]],
-        "signature_bytes": GAS_JSON["signature_bytes"] == sphincs.SIG == common.scheme.SIZE,
-        "calldata_bytes": {len(data) for data in calls} == {GAS_JSON["calldata_bytes"]} == {common.scheme.CALLDATA},
-        "hash_calls": GAS_JSON["hash_calls"] == common.scheme.VERIFY_CALLS,
-        "calldata_zero_bytes_of_each_vector": GAS_JSON["calldata_zero_bytes_of_each_vector"]
-        == [data.count(0) for data in calls],
-        "execution_gas_sample": bound(min) <= sample["least"] <= sample["mean"] <= sample["largest"] <= bound(),
-        "execution_gas_of_invalid_digit_sums": len(refused) == 3
-        and refused[0] < refused[1] < refused[2] <= GAS_JSON["execution_gas"],
+    The Foundry test holds each vector it accepts under a bound, and
+    README.md gives the least and the most gas that it measured."""
+    path = os.path.join(common.ROOT, "evm", "test", "LeanSphincs.t.sol")
+    readme = open(os.path.join(common.ROOT, "README.md")).read()
+    (bound,) = re.findall(r"require\(used <= ([\d_]+),", open(path).read())
+    # The two figures are joined by an en dash.
+    ((least, most),) = re.findall(
+        r"warm call, ([\d,]+)\u2013([\d,]+) measured", readme
+    )
+    found = {
+        "calldata": common.scheme.CALLDATA,
+        "bound": int(bound.replace("_", "")),
+        "least": int(least.replace(",", "")),
+        "most": int(most.replace(",", "")),
     }
-    return "\t".join([f"{name}={int(ok)}" for name, ok in figures.items()] + [f"refused={refused[0]}"])
-
-
-def digit_sum(word):
-    """evm/gen.py's sum in lanes, and the sum digit by digit."""
-    import gen  # It replaces the hashes of sphincs.py by its own: put ours back.
-
-    sphincs.keccak256 = common.keccak256
-    sphincs.shake256 = common.shake256
-    _, _, lanes = gen.digit_sum4()
-    plain = sum((word >> (252 - 4 * i)) & 15 for i in range(sphincs.V))
-    return lanes(word), plain
+    return "\t".join(f"{name}={value}" for name, value in found.items())
 
 
 def answer(words):
@@ -286,8 +241,8 @@ def answer(words):
         case ["codecall", data, word]:
             status, output, gas, inputs = call(unhex(data), code=unhex(word))
             return "\t".join([status, tohex(output), str(gas), str(len(inputs))])
-        case ["gasjson"]:
-            return gas_figures()
+        case ["figures"]:
+            return figures()
         case ["sign", name, m]:
             pk, _ = signer.key(name)
             sig = signer.sign(name, unhex(m))
@@ -312,13 +267,6 @@ def answer(words):
             return show_vector(REFUSED[int(i)])
         case ["counts"]:
             return f"{len(ACCEPTED)}\t{len(REFUSED)}"
-        case ["model", pk, m, sig]:
-            return str(model(unhex(pk), unhex(m), unhex(sig)))
-        case ["bound"]:
-            return f"{bound()}\t{GAS_JSON['execution_gas']}"
-        case ["digitsum", word]:
-            lanes, plain = digit_sum(int.from_bytes(unhex(word), "big"))
-            return f"{lanes}\t{plain}"
     return "error unknown command"
 
 

@@ -5,9 +5,10 @@
 # With the offset `-` it is the key of `sphincs.keygen(seed, b)`, signed with `sphincs.sign`: the signer keeps the
 # first 2^b leaves of the top tree.
 #
-# With an offset it keeps the 2^b top leaves from `offset * 2^b` on, under siblings that are any bytes, as the
-# single-leaf keys of evm/gen.py do: a verifier cannot tell which leaves a signer kept, so these keys reach every
-# top leaf without a key generation of 2^20 leaves.  Its signer is `sphincs.sign` with the kept leaves moved.
+# With an offset it keeps the 2^b top leaves from `offset * 2^b` on, under
+# siblings that are any bytes: a verifier cannot tell which leaves a signer
+# kept, so these keys reach every top leaf without a key generation of 2^20
+# leaves.  Its signer is `sphincs.sign` with the kept leaves moved.
 
 import common
 from common import sphincs
@@ -131,14 +132,3 @@ def resign(name, m, sig, layer, total, skip, counter_only, start=0):
     values = b"".join(sphincs.chain(P, layer, tree, leaf, i, starts[i], 0, x[i]) for i in range(V))
     return sig[:at] + sphincs.be32(c) + values + sig[at + WOTS :]
 
-
-def digit_counts(pk, m, sig):
-    """How often each digit occurs in the codes of the three layers of a signature whose sums are right."""
-    counts = [0] * W
-    P = pk[:N]
-    found = layers(pk, m, sig)
-    assert len(found) == 3
-    for layer, (at, M, tree, leaf) in enumerate(found):
-        for digit in sphincs.digits(P, layer, tree, leaf, M, sig[at : at + 4]):
-            counts[digit] += 1
-    return counts
