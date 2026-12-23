@@ -12,7 +12,7 @@ The gas that Foundry measures is that of the frame plus 145, the call from its t
 
 Up to `27c690a` the verifier was Yul that `evm/gen.py` wrote into `evm/src/LeanSphincs.sol`, and `evm/gas.json` held a model of its gas.
 Pull request #120 replaced it with the Geas verifier, and #128 and #138 made that one take a single encoding of a call.
-"What was tested", finding 3 and the faults G1 to G14 are of the Geas verifier.
+"What was tested", finding 3 and the faults G1 to G18 are of the Geas verifier.
 Findings 1 and 2, the faults V1 to V21 and the section on pull request #26 are of the generated verifier, and stand as they were written.
 
 ## What was tested
@@ -22,6 +22,8 @@ Findings 1 and 2, the faults V1 to V21 and the section on pull request #26 are o
 | the vectors of the Foundry test, and the gas that the README records | the 10 accepted and 27 refused vectors of `evm/test/LeanSphincs.t.sol`, `Spec.verify`; `CALLDATA` of `scripts/scheme.py`; the measured range of `README.md`, the bound of the Foundry test | 37 | pass |
 | the digit sum of the verifier, on a code in the place of a hash | the sum digit by digit | 100 | pass |
 | a selector one bit away, and a call with value, revert | a revert | 100 | pass |
+| each bit of the selector and of the head, flipped alone, reverts | `decode`; a revert, before any hash | 1, of 1,568 calls | pass |
+| the same bits, flipped in more than one word of the head, revert | `decode`; a revert, before any hash | 100 | pass |
 | the verifier answers as the specification, hash by hash | `Spec.verify` over Keccak-f[1600], `sphincs.verify`, the one encoding that the verifier takes, the bound | 100 | pass |
 | bytes of padding, set in more than one place, revert | a revert, before any hash | 25 | pass |
 | each bit of padding, set alone, reverts | a revert, before any hash | 25 | pass |
@@ -48,13 +50,15 @@ The fourth property draws a key, a message, a change and an encoding:
 
 Half the cases pair a signature that would be accepted with one of the eight, since the ABI decodes several of them to the same arguments, and the verifier must revert all the same.
 
-Six properties make the calls that it does not:
+Eight properties make the calls that it does not:
 
-- It sets one byte of padding, in one place. `bytes of padding, set in more than one place` sets up to four after the key, the message or the signature, one after each, or the same bytes after the key and after the message: the verifier takes the `or` of the three paddings, and the same bytes would cancel in an exclusive or.
+- It sets one byte of padding, in one place. `bytes of padding, set in more than one place` sets up to four after the key, the message or the signature, one after each, or the same bytes after the key and after the message: the verifier takes the `or` of the three paddings, and the same bytes would cancel in an exclusive or. It reads each padding as a word shifted to its last byte, 24 bytes after the key and the message and 12 after the signature, so every case also sets the same bytes after each two of the three, counted from the end of the padding.
 - Both set whole bytes of any value. `each bit of padding, set alone` sets one bit alone after each of the three: the first after the part, the last of the word, and one drawn at random. The verifier reads a padding as one word, shifted to its last byte: a shift one bit too long leaves out the last bit, and shows on that bit alone.
-- It signs a layer again at the second or third counter, which is a few hundred. `a signature at a counter of 2^16 or more` signs it at the first counter from a start up to `2^32 - 2^13`: no signer returns such a counter, and the verifier must take it.
+- It signs a layer again at the second or third counter, which is a few hundred. `a signature at a counter of 2^16 or more` signs it at the first counter from a start up to `2^32 - 2^15`: no signer returns such a counter, and the verifier must take it.
 - It puts at most 80 bytes before the arguments, or another order alone. `a signature whose arguments lie elsewhere` puts the three in each of the five other orders, at the canonical length of 7,108 bytes, and behind 96 to 2,079 bytes in any order: the ABI decodes each to the arguments of a valid call, and the verifier must revert.
 - It draws whole selectors and calls statically. `a selector one bit away, and a call with value` flips each bit of the selector of a valid call, and sends 1 wei or more with it.
+- It puts another value in a given word of the head once in some fifty cases, and that value is small, random, or `2^64` or `2^255`. `each bit of the selector and of the head, flipped alone` flips every bit of the selector and of the six words of the head of a valid call, one at a time and in every run: 1,568 calls, each of which `decode` refuses and the verifier must revert before it hashes. A verifier that compares a word in a part of its bits answers the others as the valid call.
+- It changes one word of the head, or moves the arguments, which changes the three offsets by different bits. `the same bits, flipped in more than one word of the head` flips one to four bits, half of them in the last two bytes where the canonical values have theirs, in each two of the six words and in a drawn set of them: the verifier joins what each word differs by with an `or`, and the same difference in two words would cancel in an exclusive or.
 - No signature has a digit sum far from the target. For `the digit sum of the verifier` the oracle answers the encoding hash of the bottom layer with a code of its choice: one whose digits sum to the target goes on to the chains, and any other is refused there, after 190 hashes. The codes sum to 119 and 247, which are the target less 256 and less 128, to 374 and 376, to 0 and to 600.
 
 The scenario (`Property/Evm/Game.lean`) keeps a state: the signatures that keys have made, and for each one-time key the signatures it made.
@@ -187,33 +191,41 @@ A test for each: a valid call with 32 bytes between the head and the signature a
 The open pull request #26 has the first of the three for its Geas verifier, compared with this one (`test_geas_noncanonical_offset`); `main` has none.
 Pull request #72 added the three to `check()` of `evm/gen.py`. On `f3b25a4` each of the three verifiers fails ten of the 36 tests, the ten of valid signatures.
 
-### 3. The Foundry test of the Geas verifier passes five wrong verifiers
+### 3. The Foundry test of the Geas verifier passes nine wrong verifiers
 
-Finding 12 of the README. Found on 2026-12-23, at `395169f`; it stands there.
+Finding 12 of the README. Found on 2026-12-23, at `395169f`, with five of the nine; it stands there.
 A hole of the test, of the kind of finding 2: the verifier of the repository has none of these faults.
 
 `evm/test/LeanSphincs.t.sol` has 41 tests at `395169f`.
 Of the checks at the entry of `evm/asm/main.eas`, it sets the first and the last byte of each padding to 1, one byte at a time; flips the low bit of the first byte of the selector and of the last byte of each offset word; sends other lengths, encoded again or declared one byte either side; and sends 1 wei.
 Its vectors refused at a digit sum have sums of 374 and 376.
 
-Five wrong verifiers pass the 41 tests.
+Nine wrong verifiers pass the 41 tests.
 Each is one change of `evm/asm/main.eas` in a clean export of `395169f`, the bytecode made again by `make build` with geas v0.3.3, and its hash set in `evm/src/LeanSphincs.sol`.
 `make -C evm test`, `scripts/check.py` and the unit tests pass each, which is all that the job `EVM and Python` of the workflow runs; for G3 the stack comments of its two lines are changed with them.
 
-| | Fault | Takes | `evm-property`, 50 cases |
+| | Fault | Takes | `evm-property` fails |
 | --- | --- | --- | --- |
-| G1 | the three paddings are joined by an exclusive or, not an `or` | a call with the same bytes set after the key and after the message | fails: bytes of padding, set in more than one place, revert |
-| G3 | the digit sum is kept in one byte and compared with 119 | a one-time signature whose digits sum to 119, the target less 256 | fails: the digit sum of the verifier, on a code in the place of a hash |
-| G5 | the lowest bit of the selector is not compared | a call at the selector `de8f50a0` | fails: a selector one bit away, and a call with value, revert |
-| G11 | the offset of the message is compared in its low two bytes | an offset word of the message with any higher bit set | fails the gas of the vectors alone |
-| G12 | the length of the signature is compared in its low two bytes | a length word of the signature with any higher bit set | fails the gas of the vectors alone |
+| G1 | the three paddings are joined by an exclusive or, not an `or` | a call with the same bytes set after the key and after the message | bytes of padding, set in more than one place, revert |
+| G3 | the digit sum is kept in one byte and compared with 119 | a one-time signature whose digits sum to 119, the target less 256 | the digit sum of the verifier, on a code in the place of a hash |
+| G5 | the lowest bit of the selector is not compared | a call at the selector `de8f50a0` | a selector one bit away, and a call with value, revert; each bit of the selector and of the head, flipped alone, reverts |
+| G11 | the offset of the message is compared in its low two bytes | an offset word of the message with any higher bit set | each bit of the selector and of the head, flipped alone, reverts: 240 bits of the offset of the message |
+| G12 | the length of the signature is compared in its low two bytes | a length word of the signature with any higher bit set | the same: 240 bits of the length of the signature |
+| G15 | the padding after the signature is joined by an exclusive or | a call with the same bytes at the end of the padding after the signature and after the key or the message | bytes of padding, set in more than one place, revert |
+| G16 | the six words of the head are joined by an exclusive or | a call with the same bits flipped in two words of the head | the same bits, flipped in more than one word of the head, revert |
+| G17 | the highest bit of the length of the message is not compared | a length word of the message with its top bit set | each bit of the selector and of the head, flipped alone, reverts: bit 0 of the length of the message |
+| G18 | the offset of the signature is joined by an exclusive or | a call with the same bits flipped in the offset of the signature and in the offset of the key or of the message | the same bits, flipped in more than one word of the head, revert |
 
 - G1: the test sets one byte of padding at a time, and the three paddings never together.
 - G3: one counter in 1.3 * 10^11 gives digits that sum to 119, so a search of `2^32` counters finds one with a chance of one in 30, and no signature of a signer shows it.
 - G5: the test flips one bit of the selector, the low bit of its first byte.
-- G11 and G12: the other head words of the test are a low bit flipped, a length one byte either side or encoded again, zero, `0x140` and the largest word. No call has a head word that differs from the canonical one in a high bit alone.
-- Nor has a call of this suite. Its other head words are small, random, or at `2^64` and `2^255`, and G11 and G12 fail here only `the vectors of the Foundry test, and the gas that the README records`: the changed code costs 6 gas more, and the least of the ten vectors is 80,789 where `README.md` gives 80,783. Run as another bytecode, where that range is not asked, each passes the eleven properties at 100 cases.
-- A test for each, on a valid call: the same byte set after the key and after the message; each bit of the selector flipped; each of the six head words with its bit 16, and its top bit, set. For G3, a hash input is needed that no search gives quickly: the property here puts a code in the place of the encoding hash, which a test in Solidity cannot.
+- G11, G12 and G17: the other head words of the test are a low bit flipped, a length one byte either side or encoded again, zero, `0x140` and the largest word. No call has a head word that differs from the canonical one in a high bit alone.
+- G15, G16 and G18: the test changes one padding or one word of the head in a call, never two by the same bits.
+- G1, G3 and G5 failed a property when they were seeded. G11 and G12 did not fail one on the call that they change: the other head words of this suite were small, random, or at `2^64` and `2^255`, and the two failed only `the vectors of the Foundry test, and the gas that the README records`, by 6 gas of changed code. Run as another bytecode, where that range is not asked, each passed the eleven properties at 100 cases.
+- `each bit of the selector and of the head, flipped alone` and `the same bits, flipped in more than one word of the head` were added for them, and `bytes of padding, set in more than one place` now sets the same bytes after each two of the three arguments. G15 to G18 were seeded with those, one for each kind of call that they add. "The suite at `661f888`" below has what the suite did with the four before.
+- With G11 the verifier answers `true` to a valid call whose offset word of the message is `0x100c0`, with G16 to one whose offsets of the key and of the message are `0x61` and `0xc1`, with G1 to one with the same byte set after the key and after the message, and with G5 to one at the selector `de8f50a0`. The verifier of the repository reverts on each.
+- A test for each, on a valid call: the same byte set after each two of the three arguments, counted from the end of the padding; each bit of the selector and of the six head words flipped alone, 1,568 calls; the same bit flipped in each two of the head words. For G3, a hash input is needed that no search gives quickly: the property here puts a code in the place of the encoding hash, which a test in Solidity cannot.
+- The open pull request #154 proves the committed runtime against `Spec.verify`, the decoding of a call included. The nine were not run against it.
 
 ## Seeded faults
 
@@ -234,16 +246,40 @@ Each fault was put alone in `evm/asm/main.eas` at `395169f` on 2026-12-23, the b
 | G8 | the length of the call data is not read | 2 fail | fails: the fourth property; the gas of the vectors |
 | G9 | the offset of the signature is not read | 1 fails | fails: the fourth property, at its 23rd case; the gas of the vectors |
 | G10 | the length of the key is not read | 1 fails | fails: the fourth property, at its 43rd case; the gas of the vectors |
-| G11 | the offset of the message is compared in its low two bytes | 41 pass | fails the gas of the vectors alone |
-| G12 | the length of the signature is compared in its low two bytes | 41 pass | fails the gas of the vectors alone |
+| G11 | the offset of the message is compared in its low two bytes | 41 pass | failed the gas of the vectors alone; fails: each bit of the selector and of the head, flipped alone, reverts |
+| G12 | the length of the signature is compared in its low two bytes | 41 pass | failed the gas of the vectors alone; fails: each bit of the selector and of the head, flipped alone, reverts |
 | G13 | a digit sum above the target is taken | 3 fail | fails: the vectors; the digit sum of the verifier; the fourth property, at its 26th case |
 | G14 | the padding after the signature is not read | 1 fails | fails: the fourth property; the two properties on the padding; the gas of the vectors |
+| G15 | the padding after the signature is joined by an exclusive or | 41 pass | fails: bytes of padding, set in more than one place, revert |
+| G16 | the six words of the head are joined by an exclusive or | 41 pass | fails: the same bits, flipped in more than one word of the head, revert |
+| G17 | the highest bit of the length of the message is not compared | 41 pass | fails: each bit of the selector and of the head, flipped alone, reverts |
+| G18 | the offset of the signature is joined by an exclusive or | 41 pass | fails: the same bits, flipped in more than one word of the head, revert |
 
-- G1, G3, G5, G11 and G12 pass the 41 tests: finding 3.
+- G1, G3, G5, G11, G12 and G15 to G18 pass the 41 tests: finding 3.
 - "The gas of the vectors" is `the vectors of the Foundry test, and the gas that the README records`, which holds the least and the most gas of the ten accepted vectors to the range of `README.md`. It fails any change of the code that changes that gas, G8 to G12 and G14 among them, and says nothing of the call that the fault changes.
-- G11 and G12 change no call that a property makes: no head word is drawn with a high bit alone set. They are the two of the fourteen that the generated properties miss.
+- G11 and G12 changed no call that a property made: no head word was drawn with a high bit alone set. They were the two of the fourteen that the generated properties missed, and the two properties on the head were written for them.
 - G9 and G10 fail the fourth property on one draw each, another offset word of the signature and another length word of the key. A case draws another word of a given one of the six about once in 55, so a run of 100 cases misses such a fault about once in six; they failed at the 23rd and the 43rd case.
 - G6 and G7 are V8 and V7 of the generated verifier below, and G1, G3, G4, G5 and G13 are V13, V18, V17, V19 and V3.
+- The rows of G15 to G18, and the second half of those of G11 and G12, are of the runs below.
+
+The two properties on the head and the two on the padding ran at their default counts on the seeded bytecodes, each in the repository's place, where neither the gas nor the hashes before a revert are asked:
+
+| Property | Fails | Passes |
+| --- | --- | --- |
+| each bit of the selector and of the head, flipped alone, reverts | G5, bit 31 of the selector; G9, the 256 bits of the offset of the signature; G10, the 256 of the length of the key; G11, 240 bits of the offset of the message; G12, 240 of the length of the signature; G17, bit 0 of the length of the message | G1, G2, G8, G14, G15, G16, G18 |
+| the same bits, flipped in more than one word of the head, revert | G16 and G18, each at its 1st case | G1, G2, G5, G8 to G12, G14, G15, G17 |
+| bytes of padding, set in more than one place, revert | G1, G14 and G15, each at its 1st case | G2, G11, G12, G16, G17, G18 |
+| each bit of padding, set alone, reverts | G2, G14 | G1, G11, G12, G15 to G18 |
+
+- On each bit that a wrong verifier takes it answers `true` after 900 hashes, as on the valid call: "240 bits of the offset of the message, from bit 0 to bit 239: ok true after 900 hashes on the first".
+- G15 fails on the same bytes at the end of the padding after the key and after the signature; G16 on the same bits in the offsets of the key and of the message; G18 on bit 255 in the offsets of the key and of the signature.
+- G8, the length of the call data, is no word of the head: the fourth property fails it.
+
+The suite at `661f888`, before those properties, ran on G15 to G18 as another bytecode, its eleven properties at 100 cases; `661f888` is the commit `tests: record the suite on main after the Geas verifier` of this branch:
+
+- G15, G17 and G18 pass the eleven.
+- G16 fails `a signature whose arguments lie elsewhere reverts`, at its 8th case of 25, and passes the ten others. That case puts the key and the message in each other's place with nothing before them, so the two offsets differ from the canonical ones by the same `0xa0`: one case in twelve, which a run of 25 draws nearly nine times in ten.
+- In the run of G17 `a signature at a counter of 2^16 or more is accepted` failed on an error of the oracle and not on the verifier: the start that it drew for the counter was `0xffffdf2a`, and the search for a digit sum of 375 ran past `2^32`. From the highest start that it drew, `2^32 - 2^13`, the search runs past `2^32` about once in sixty, and over all its starts about once in 8,000 cases. `genHighStart` now stays `2^15` below `2^32`, and the property passes G17.
 
 Two earlier bytecodes of the Geas verifier ran in its place too, at 50 cases (`LEANSPHINCS_VERIFIER_RUNTIME`).
 That of #120 (`99e1585`, 10,490 bytes) takes bytes after the end of a call, which #128 made a revert, and that of #128 (`5e06f77`, 10,487 bytes) answers a call that another offset word of the message makes of other lengths, which #138 made a revert.
@@ -344,7 +380,7 @@ The bytecode of the open pull request #153 (head `0221469`, 10,295 bytes), which
 
 The issues and pull requests of `ethereum/lean-sphincs` up to #71 were read on 2026-12-11, and the titles of #87 to #167 on 2026-12-23.
 
-- Of those, #132, open, asks the canonical `true` of the Foundry test; #153, open, changes the chains of the verifier; #154, open, verifies the Geas runtime and init code against `Scheme.Spec`. None is about the padding set in more than one place, a digit sum far from the target, the low bit of the selector or a high bit of a head word: finding 3.
+- Of those, #132, open, asks the canonical `true` of the Foundry test; #153, open, changes the chains of the verifier; #154, open, verifies the Geas runtime and init code against `Scheme.Spec`. None adds a test of the padding set in more than one place, a digit sum far from the target, the low bit of the selector, a high bit of a head word or the same bits in two of them: finding 3. The proof of #154 covers the decoding of a call.
 - #67 is finding 1, found there by other means on the same day, and merged.
 - #55 and #56 are holes in the test vectors of the same kind as finding 2: the top leaf, and the digit sum. Both are closed.
 - #58 adds a vector at a counter that is not the least. The property here signs layers again at other counters.
