@@ -1,4 +1,5 @@
 import Property.Evm.Game
+import Property.Evm.Gas
 
 /-!
 # The EVM verifier against the specification
@@ -33,6 +34,9 @@ records: on every call to the bound under which the Foundry test holds a
 vector it accepts, and on those vectors to the range that `README.md` gives
 as measured.
 
+`Property/Evm/Gas.lean` holds the gas of a frame to a model of its stages,
+and a call to the gas that its frame uses.
+
 `Property/Evm/Game.lean` keeps what the keys have signed, and holds the three verifiers to it after each command.
 
 ```
@@ -47,13 +51,6 @@ open Hedgehog Support
 namespace EvmProperty
 
 open leanSphincs leanSphincs.Spec
-
-/-- The hashes of a verification that stops at the digit sum of a layer, and of one that reaches the root. -/
-def hashesToLayer : Nat → Nat
-  | 0 => 1 + K * (A + 1) + 1 + 1
-  | layer + 1 => hashesToLayer layer + (V * (W - 1) - T) + 1 + LAYERS.getD layer 0 + 1
-
-def hashesToRoot : Nat := hashesToLayer 2 + (V * (W - 1) - T) + 1 + LAYERS.getD 2 0
 
 /-- Name where a verification of the specification stopped, from the number of its hashes. -/
 def classifyStop (accepted : Bool) (hashes : Nat) : TestT IO Unit := do
@@ -782,5 +779,9 @@ def main (args : List String) : IO UInt32 := do
       ((refusedWithinGasBound oracle selector bound).withTests cases).withShrinks slow),
     ("a refused call runs no more hashes than a verification",
       ((refusedWithinHashCount oracle selector).withTests cases).withShrinks slow),
+    ("the gas of a frame is the most of its stage, less what its digest and \
+      digits save",
+      (((gasAsModel oracle selector).withTests cases).withCoverFrom
+        long).withShrinks slow),
     game] select
   pure (if ok then 0 else 1)
