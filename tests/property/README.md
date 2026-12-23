@@ -67,6 +67,7 @@ A report gives the share of each kind of case. The minimums of those shares are 
 | 9  | No check gives `sphincs.verify` a signature of a message of another length                      | fixed upstream by #140              |
 | 10 | No check holds `sphincs.verify` to refuse a part of another length before it hashes             | fixed upstream by #140              |
 | 11 | Since #120 no check holds the signer of `sphincs.py` to a known answer                          | stands; covered here                |
+| 12 | The Foundry test of the Geas verifier passes five wrong verifiers                               | stands; three of five covered here  |
 
 Findings 4 and 5 were properties in a group that must fail, of the driver `gate-property`, which went with the record; [findings/gate.md](findings/gate.md) keeps them. Findings 3 and 6 to 10 were each a seeded fault that the checks of the repository passed; those of 6 to 10 passed every property of `e1b1142` as well.
 At `395169f` the unit tests of `evm/test_sphincs.py` fail every one of those faults but P9, of finding 3: an automated key derived as another profile.

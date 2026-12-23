@@ -184,7 +184,71 @@ A test for each: a valid call with 32 bytes between the head and the signature a
 The open pull request #26 has the first of the three for its Geas verifier, compared with this one (`test_geas_noncanonical_offset`); `main` has none.
 Pull request #72 added the three to `check()` of `evm/gen.py`. On `f3b25a4` each of the three verifiers fails ten of the 36 tests, the ten of valid signatures.
 
+### 3. The Foundry test of the Geas verifier passes five wrong verifiers
+
+Finding 12 of the README. Found on 2026-12-23, at `395169f`; it stands there.
+A hole of the test, of the kind of finding 2: the verifier of the repository has none of these faults.
+
+`evm/test/LeanSphincs.t.sol` has 41 tests at `395169f`.
+Of the checks at the entry of `evm/asm/main.eas`, it sets the first and the last byte of each padding to 1, one byte at a time; flips the low bit of the first byte of the selector and of the last byte of each offset word; sends other lengths, encoded again or declared one byte either side; and sends 1 wei.
+Its vectors refused at a digit sum have sums of 374 and 376.
+
+Five wrong verifiers pass the 41 tests.
+Each is one change of `evm/asm/main.eas` in a clean export of `395169f`, the bytecode made again by `make build` with geas v0.3.3, and its hash set in `evm/src/LeanSphincs.sol`.
+`make -C evm test`, `scripts/check.py` and the unit tests pass each, which is all that the job `EVM and Python` of the workflow runs; for G3 the stack comments of its two lines are changed with them.
+
+| | Fault | Takes | `evm-property`, 50 cases |
+| --- | --- | --- | --- |
+| G1 | the three paddings are joined by an exclusive or, not an `or` | a call with the same bytes set after the key and after the message | fails: bytes of padding, set in more than one place, revert |
+| G3 | the digit sum is kept in one byte and compared with 119 | a one-time signature whose digits sum to 119, the target less 256 | fails: the digit sum of the verifier, on a code in the place of a hash |
+| G5 | the lowest bit of the selector is not compared | a call at the selector `de8f50a0` | fails: a selector one bit away, and a call with value, revert |
+| G11 | the offset of the message is compared in its low two bytes | an offset word of the message with any higher bit set | fails the gas of the vectors alone |
+| G12 | the length of the signature is compared in its low two bytes | a length word of the signature with any higher bit set | fails the gas of the vectors alone |
+
+- G1: the test sets one byte of padding at a time, and the three paddings never together.
+- G3: one counter in 1.3 * 10^11 gives digits that sum to 119, so a search of `2^32` counters finds one with a chance of one in 30, and no signature of a signer shows it.
+- G5: the test flips one bit of the selector, the low bit of its first byte.
+- G11 and G12: the other head words of the test are a low bit flipped, a length one byte either side or encoded again, zero, `0x140` and the largest word. No call has a head word that differs from the canonical one in a high bit alone.
+- Nor has a call of this suite. Its other head words are small, random, or at `2^64` and `2^255`, and G11 and G12 fail here only `the vectors of the Foundry test, and the gas that the README records`: the changed code costs 6 gas more, and the least of the ten vectors is 80,789 where `README.md` gives 80,783. Run as another bytecode, where that range is not asked, each passes the eleven properties at 100 cases.
+- A test for each, on a valid call: the same byte set after the key and after the message; each bit of the selector flipped; each of the six head words with its bit 16, and its top bit, set. For G3, a hash input is needed that no search gives quickly: the property here puts a code in the place of the encoding hash, which a test in Solidity cannot.
+
 ## Seeded faults
+
+### In `evm/asm/main.eas`
+
+Each fault was put alone in `evm/asm/main.eas` at `395169f` on 2026-12-23, the bytecode assembled again with geas v0.3.3, and its hash set in `evm/src/LeanSphincs.sol`, as `make build` asks of a change of the verifier.
+`forge test`, 41 tests, ran on that tree, and `evm-property` at 50 cases with that bytecode in the repository's place: every property but the scenario, with no shrinking.
+
+| | Fault | `forge test` | `evm-property`, 50 cases |
+| --- | --- | --- | --- |
+| G1 | the three paddings are joined by an exclusive or, not an `or` | 41 pass | fails: bytes of padding, set in more than one place, revert |
+| G2 | the last bit of each padding is not read: a shift one bit longer | 1 fails | fails: each bit of padding, set alone, reverts |
+| G3 | the digit sum is kept in one byte and compared with 119 | 41 pass | fails: the digit sum of the verifier, on a code in the place of a hash |
+| G4 | a call with value is taken | 1 fails | fails: a selector one bit away, and a call with value, revert |
+| G5 | the lowest bit of the selector is not compared | 41 pass | fails: a selector one bit away, and a call with value, revert |
+| G6 | the two high bytes of a counter are read as zero | 10 fail | fails: the vectors; a signature at a counter of `2^16` or more is accepted; the two on a refused call |
+| G7 | the last byte of the root is not compared | 1 fails | fails: the vectors; a root one bit from the key's is refused; the fourth property, at its 45th case |
+| G8 | the length of the call data is not read | 2 fail | fails: the fourth property; the gas of the vectors |
+| G9 | the offset of the signature is not read | 1 fails | fails: the fourth property, at its 23rd case; the gas of the vectors |
+| G10 | the length of the key is not read | 1 fails | fails: the fourth property, at its 43rd case; the gas of the vectors |
+| G11 | the offset of the message is compared in its low two bytes | 41 pass | fails the gas of the vectors alone |
+| G12 | the length of the signature is compared in its low two bytes | 41 pass | fails the gas of the vectors alone |
+| G13 | a digit sum above the target is taken | 3 fail | fails: the vectors; the digit sum of the verifier; the fourth property, at its 26th case |
+| G14 | the padding after the signature is not read | 1 fails | fails: the fourth property; the two properties on the padding; the gas of the vectors |
+
+- G1, G3, G5, G11 and G12 pass the 41 tests: finding 3.
+- "The gas of the vectors" is `the vectors of the Foundry test, and the gas that the README records`, which holds the least and the most gas of the ten accepted vectors to the range of `README.md`. It fails any change of the code that changes that gas, G8 to G12 and G14 among them, and says nothing of the call that the fault changes.
+- G11 and G12 change no call that a property makes: no head word is drawn with a high bit alone set. They are the two of the fourteen that the generated properties miss.
+- G9 and G10 fail the fourth property on one draw each, another offset word of the signature and another length word of the key. A case draws another word of a given one of the six about once in 55, so a run of 100 cases misses such a fault about once in six; they failed at the 23rd and the 43rd case.
+- G6 and G7 are V8 and V7 of the generated verifier below, and G1, G3, G4, G5 and G13 are V13, V18, V17, V19 and V3.
+
+Two earlier bytecodes of the Geas verifier ran in its place too, at 50 cases (`LEANSPHINCS_VERIFIER_RUNTIME`).
+That of #120 (`99e1585`, 10,490 bytes) takes bytes after the end of a call, which #128 made a revert, and that of #128 (`5e06f77`, 10,487 bytes) answers a call that another offset word of the message makes of other lengths, which #138 made a revert.
+The fourth property fails each, at its 10th and at its 6th case, and the ten other properties pass both.
+
+### In the generated verifier
+
+The faults V1 to V21 are of the Yul verifier of `evm/src/LeanSphincs.sol`, which #120 removed, and the tables stand as they were written.
 
 Each fault was put in `evm/src/LeanSphincs.sol` at `28e21de` alone, built with `forge`, and run in the verifier's place (`LEANSPHINCS_VERIFIER_RUNTIME`).
 The verifier is the same at `2996a48`, where the Foundry test has one vector more (pull request #73): the column of `forge test` is of that tree, and the two columns after it are of `28e21de`, but for V12.
