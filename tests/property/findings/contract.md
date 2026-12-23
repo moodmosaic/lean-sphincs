@@ -88,6 +88,14 @@ The specs hold 20 forks, from Frontier to BPO2.
 On Shanghai, Cancun, Prague, Osaka, BPO1 and BPO2 a call has the same status, output and gas, and the initcode returns the verifier for 2,180 gas, or reverts for 20 with value.
 On each of the 14 before, the verifier halts at its second instruction, the `PUSH0` at program counter 1, and the initcode at the `PUSH0` at 10, or at the one at 15 with value: an invalid instruction, which takes all the gas of the frame.
 
+## Finding
+
+### 14. The Foundry test passes a library that checks the size of the code
+
+With the check of `requireValidVerifier` replaced by `verifier.code.length != 10362` (fault X1), `forge test` passes its 41 tests.
+`test_library_helpers` gives the library the verifier, the test contract and the zero address, and no code of the verifier's size.
+The property here gives it the verifier with one byte changed, at any position, and fails X1 on the first such account.
+
 ## Seeded faults
 
 Each is one change in a copy of the tree, with the bytecodes assembled again by geas v0.3.3; the copy differs from a clean export of `395169f` in that change alone.
