@@ -15,12 +15,17 @@ number of those statements is held to what they do:
   frame;
 * a creation from it, by a transaction, by CREATE and by CREATE2, leaves
   the verifier at the address when its frame has 2,180 gas and 200 more for
-  each byte of the verifier, and nothing on any less.
+  each byte of the verifier, and nothing on any less;
+* the library takes an account whose code is the verifier and no other,
+  by what EXTCODEHASH gives for it.
 
 ```
 lake exe contract-property        # 100 cases of each.
 lake exe contract-property 2000
 ```
+
+The library is run as Foundry compiled it, in the test contract of
+`evm/test/LeanSphincs.t.sol`: `forge build` in `evm/` comes first.
 -/
 
 open Hedgehog Support
@@ -227,6 +232,112 @@ def creation (s : Setup) : Property IO := propertyM do
           code === "-"
     | _ => failWith s!"the oracle answered {answer.take 200}"
 
+/-- An account that the library is asked about. -/
+inductive Account where
+  | verifier
+  | absent
+  /-- A balance and no code. -/
+  | empty
+  | changed (position : Nat) (mask : UInt8)
+  | added (position : Nat) (byte : UInt8)
+  | cut (position : Nat)
+  | initcode
+  /-- The delegation of EIP-7702 to the verifier: `ef0100` and its
+  address. -/
+  | delegated
+  | other (code : List UInt8)
+  deriving Repr
+
+def genAccount (s : Setup) : Gen Account :=
+  let size := s.runtime.length
+  Gen.frequency [
+    (4, pure .verifier),
+    (1, pure .absent),
+    (1, pure .empty),
+    (4, .changed <$> Gen.nat (.constant 0 (size - 1)) <*>
+      Gen.frequency [
+        (1, (fun (k : UInt8) => 1 <<< k) <$> Gen.integral (.constant 0 7)),
+        (1, Gen.integral (.constant 1 255))]),
+    (2, .added <$> Gen.frequency [(1, pure 0), (1, pure size),
+      (1, Gen.nat (.constant 0 size))] <*> genByte),
+    (2, .cut <$> Gen.frequency [(1, pure 0), (1, pure (size - 1)),
+      (1, Gen.nat (.constant 0 (size - 1)))]),
+    (1, pure .initcode),
+    (2, pure .delegated),
+    (1, .other <$> genBytes (.linear 1 64))]
+
+def Account.code (s : Setup) : Account → Option (List UInt8)
+  | .verifier => some s.runtime
+  | .absent => none
+  | .empty => some []
+  | .changed position mask => some (s.runtime.modify position (· ^^^ mask))
+  | .added position byte =>
+    some (s.runtime.take position ++ byte :: s.runtime.drop position)
+  | .cut position => some (s.runtime.eraseIdx position)
+  | .initcode => some s.initcode
+  | .delegated => some ([0xef, 0x01, 0x00] ++ s.verifier)
+  | .other code => some code
+
+/-- The library takes an account when its code is the verifier, and no
+other: none, one with no code, the verifier with a byte changed, added or
+cut, the initcode, and an account that delegates to the verifier.  It
+refuses with the hash that EXTCODEHASH gives, which is the Keccak-256 of the
+code, of nothing for an account with no code, and zero for no account.
+
+A call of the account that delegates runs the verifier, and answers as it:
+the library refuses an address that verifies. -/
+def codeHash (s : Setup) : Property IO := propertyM do
+  let account ← forAll (genAccount s)
+  pure do
+    let code := account.code s
+    let isVerifier := code == some s.runtime
+    cover 15 "the verifier" isVerifier
+    cover 20 "the verifier with a byte changed, added or cut"
+      (match account with
+        | .changed .. | .added .. | .cut .. => true
+        | _ => false)
+    cover 3 "no account, or one with no code" (code.all (·.isEmpty))
+    cover 3 "an account that delegates to the verifier"
+      (match account with
+        | .delegated => true
+        | _ => false)
+    let hash := match code with
+      | none => word 0
+      | some code => run (keccak256 code)
+    ensure ((hash == s.codehash) == isVerifier)
+      "the hash of the library is not that of the verifier alone"
+    let asked := match code with
+      | none => "none"
+      | some code => hex code
+    let answer ← s.oracle.ask ["hash", asked]
+    let address := List.replicate 12 0 ++ s.target
+    let error := "InvalidVerifierCodehash(address,bytes32,bytes32)"
+    let refusal := (run (keccak256 error.toUTF8.toList)).take 4 ++
+      address ++ hash ++ s.codehash
+    match answer.splitOn "\t" with
+    | [seen, status, output] =>
+      seen === hex hash
+      if isVerifier then
+        status === "ok"
+        output === hex address
+      else
+        status === "revert"
+        output === hex refusal
+    | _ => failWith s!"the oracle answered {answer.take 200}"
+    if let .delegated := account then
+      let calldata ← callData s (.vector true 0)
+      let direct ← callVerifier s.oracle calldata
+      let answer ← s.oracle.ask ["forward", "3000000", toString gasBound,
+        asked, hex calldata]
+      match answer.splitOn "\t" with
+      | [status, success, _, output, _, _, used, frame] =>
+        status === "ok"
+        success === "1"
+        output === hex direct.output
+        used === toString direct.gas
+        frame === direct.status
+      | _ => failWith s!"the oracle answered {answer.take 200}"
+
 end ContractProperty
 
 open ContractProperty in
@@ -260,5 +371,8 @@ def main (args : List String) : IO UInt32 := do
       ((initcodeFrame s).withTests cases).withCoverFrom long),
     ("a creation leaves the verifier when its frame has 2,074,580 gas, and \
       nothing on less",
-      ((creation s).withTests cases).withCoverFrom long)] select
+      ((creation s).withTests cases).withCoverFrom long),
+    ("the library takes the account whose code is the verifier, and no \
+      other",
+      ((codeHash s).withTests cases).withCoverFrom long)] select
   pure (if ok then 0 else 1)
