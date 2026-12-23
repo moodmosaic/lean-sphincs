@@ -786,5 +786,7 @@ def main (args : List String) : IO UInt32 := do
     ("a call answers on the gas that it uses, and runs out on any less",
       (((runsOnItsGas oracle selector).withTests quarter).withCoverFrom
         (quarterOf long)).withShrinks slow),
+    ("the gas of the vectors of the Foundry test, of the frame alone",
+      (fixtureGas oracle selector).withTests 1),
     game] select
   pure (if ok then 0 else 1)
