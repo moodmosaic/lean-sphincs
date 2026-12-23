@@ -16,11 +16,12 @@ The tests of `formal/` run the specification's verifier on signatures that the P
 | Driver | Properties | Cases | Result |
 | --- | --- | --- | --- |
 | `hash-property` | 11: Keccak-256, SHAKE256, Keccak-f[1600], the tables, the padding, the calls of the permutation | 300 | pass |
-| `spec-property` | 38: every function of the specification against the function of `sphincs.py`, and the cost model | 100 | pass |
+| `spec-property` | 39: every function of the specification against the function of `sphincs.py`, the cost model, and the vectors of the Foundry test signed again | 100 | pass |
 | `slow-property` | 2: a key of the standard profile and a signature of it; a whole signature of the automated profile | 1 | pass |
 
 The rows of `spec-property` and `slow-property` are of a run on 2026-12-15, with the properties added since `e1b1142`; `hash-property` passed 100 cases in the same run.
 On 2026-12-23, on `395169f`, the three passed again: `hash-property` and `spec-property` at 100 cases, `slow-property` at its one.
+The 39th property of `spec-property` was added that day, for finding 7.
 `e1b1142` is the commit `tests: update the suite for #90 and add edge properties` of this branch, as it was on `27c690a`.
 
 - Every function of the specification gave the bytes of the Python on every case, at lengths and numbers past the scheme's own.
@@ -74,6 +75,7 @@ Each row of `spec-property` is one function of the specification, on generated a
 | a signature of a message of another length | `verify` | 0 to 80 bytes, with a signature that `sphincs.sign` makes when `MSG_LEN` is that length |
 | a whole signature | `keygen`, `sign`, `verify` | pruning heights 2 to 5 |
 | the known answers of `formal/Tests/Spec.lean` | | the standard key and signature, made again by `sphincs.py` |
+| the vectors of the Foundry test | | the 37 vectors of `evm/test/LeanSphincs.t.sol`, signed again by `sphincs.py` from the seeds and the messages of `evm/gen.py` at `27c690a` |
 
 - The calls of the permutation are counted in each, and held to `scripts/scheme.py`: `STEP`, `LEAF`, `FORS_SIGN`, `LOWER_TREES`, `keygen(b)`, `keygen_calls(b)`, `state_bytes(b)`, `VERIFY`, `VERIFY_CALLS`.
 - A signature refused at the digit sum of a layer costs the specification the layers below and one hash more, no chain of that layer; one refused at the root costs `VERIFY`.
@@ -243,7 +245,7 @@ Finding 11 of the README. Found on 2026-12-23, at `395169f`; it stands there.
 
 - With P3 every secret of a key is a function of its public parameter `P`.
 - `wallet/key_derivation.py --check` makes three public keys of the standard profile with `sphincs.keygen` and looks for them in `wallet/key-derivation.md`: it fails P3, P5 and P6, which change a key. Neither the workflow, `scripts/check.py` nor the Makefile runs it; the open pull request #152 puts it in the workflow. Nothing holds a signature: P2 passes it too.
-- The vectors are still what the signer makes. `python_key0_0` to `python_key1_3`, made again on 2026-12-23 by `sphincs.py` at `395169f` from the seeds and the messages of `evm/gen.py` at `27c690a`, are the keys, the messages and the signatures of the Foundry test, byte for byte.
+- The vectors are still what the signer makes. All 37, the 10 that the verifier accepts and the 27 that it refuses, made again on 2026-12-23 by `sphincs.py` at `395169f` from the seeds and the messages of `evm/gen.py` at `27c690a`, are the keys, the messages and the signatures of the Foundry test, byte for byte.
 - Here: `spec-property` fails each of the five at `395169f`, run against eight of its properties.
 
   | | `spec-property` fails |
@@ -256,8 +258,23 @@ Finding 11 of the README. Found on 2026-12-23, at `395169f`; it stands there.
 
   `the known answers of formal/Tests/Spec.lean are those of sphincs.py` makes the standard key and signature of that file again with `sphincs.py`: a known answer of the signer, of the kind that the repository no longer checks.
 
+- `the vectors of the Foundry test are those that sphincs.py signs` is the check that #120 removed, as a property: `oracle/foundry.py` signs the 37 again, as `sources` of `evm/gen.py` did at `27c690a`, and each must be the key, the message and the signature of its label in the test. One case, 23 s. It fails each of the five, and names the vectors and the first part of each that differs:
+
+  | | Vectors that differ | From |
+  | --- | --- | --- |
+  | P2 | 37 of 37 | the FORS openings |
+  | P3 | 37 of 37 | the key |
+  | P4 | 33 of 37 | the randomizer |
+  | P5 | 33 of 37 | the key |
+  | P6 | 33 of 37 | the key |
+
+      37 of the 37 vectors of the Foundry test are not what sphincs.py signs, each named with the first part that differs: python_key0_0 (the FORS openings), python_key0_1 (the FORS openings), ...
+
+  The four that P4, P5 and P6 leave are `python_top_leaf_fffff` to `python_top_leaf_80000`: the generator made their keys of one top leaf and their randomizers itself, with `secrets`, `wots_pk`, `fors_sign` and `wots_sign` of `sphincs.py`, and not with its `keygen` and `sign`.
+  The vector at a high counter is named after the counter that the generator found, `python_counter_fedcc9c1`: it is compared under the rest of its label, so a signer that finds another counter fails on its bytes and not on its name.
+
 - Low in severity, and a hole of the checks as findings 1 to 6 are: the signer of the repository has none of these faults. `sphincs.py` made every vector that the verifier and the specification are tested on, though, and since #120 a change of it is held to nothing but its own verifier.
-- A test: the key and the signature of one seed and one message as bytes in `evm/test_sphincs.py`. `python_key0_0` is one, of the seed `09 … 09` at the standard profile; with the hashes of pycryptodome the two keys and the four signatures above take 8 s.
+- A test: the key and the signature of one seed and one message as bytes in `evm/test_sphincs.py`. `python_key0_0` is one: `sphincs.keygen(bytes([9]) * 32, 10)`, and the message `(keccak256(b"message\x00") + keccak256(b"message, end\x00"))[:40]`. With the hashes of pycryptodome the two keys and the four signatures `python_key0_0` to `python_key1_3` take 8 s.
 
 Findings 6 to 11 of the README are holes of the checks, of the kind of its finding 3; none is a defect of the signer or of the verifier.
 
@@ -393,6 +410,6 @@ Two more, put in at `27c690a` on 2026-12-15, each run through the five drivers a
 ## What was not found upstream
 
 The issues and pull requests of `ethereum/lean-sphincs` up to #71 were read on 2026-12-11, and the titles of #87 to #167 on 2026-12-23.
-Of those, #142, open, tests key generation and the top path at the automated profile, for #89, and #152, open, runs `wallet/key_derivation.py --check` in the workflow; none holds a signature of `sphincs.py` to its bytes (finding 7).
+Of those, #142, open, tests key generation and the top path at the automated profile, for #89, and #152, open, runs `wallet/key_derivation.py --check` in the workflow; none holds a signature of `sphincs.py` to its bytes (finding 7). The test of #142 runs over mocks of `wots_pk` and `merkle`, and computes the `P` that it expects with `bytes([sphincs.AUTOMATED])`: as read, and not run, it would fail P6 and pass P2, P3 and P5.
 Pull request #58 added a vector at a counter that is not the least; nothing there is about the randomizer.
 Pull request #80, merged that day, made the search of a randomizer a function and tests it over mocks: a loop that starts at 1 fails there, and a `sign` that hands it `R0 + 1` passes.
