@@ -7,7 +7,8 @@ Drivers `Property/Spec.lean`, `Property/Hash.lean` and `Property/Slow.lean`; ora
     lake exe spec-property 200
     lake exe slow-property
 
-`formal/Scheme/Spec.lean` at `27c690a` is run over Keccak-f[1600]; `evm/sphincs.py` at `27c690a`, after #90, is run on the hashes of hashlib and pycryptodome.
+`formal/Scheme/Spec.lean` at `395169f` is run over Keccak-f[1600]; `evm/sphincs.py` at `395169f` is run on the hashes of hashlib and pycryptodome.
+Since `27c690a`, where most of this record was written, the two changed in a line each: the last line of `Spec.verify` is `pure (decide (M = root))` since #133, and the docstring of `sphincs.py` no longer names `evm/gen.py`.
 The tests of `formal/` run the specification's verifier on signatures that the Python made, and parts of its key generation on one key; they do not run its signer.
 
 ## What was tested
@@ -19,6 +20,8 @@ The tests of `formal/` run the specification's verifier on signatures that the P
 | `slow-property` | 2: a key of the standard profile and a signature of it; a whole signature of the automated profile | 1 | pass |
 
 The rows of `spec-property` and `slow-property` are of a run on 2026-12-15, with the properties added since `e1b1142`; `hash-property` passed 100 cases in the same run.
+On 2026-12-23, on `395169f`, the three passed again: `hash-property` and `spec-property` at 100 cases, `slow-property` at its one.
+`e1b1142` is the commit `tests: update the suite for #90 and add edge properties` of this branch, as it was on `27c690a`.
 
 - Every function of the specification gave the bytes of the Python on every case, at lengths and numbers past the scheme's own.
 - Four whole signatures of the specification's `sign`, at pruning heights 2 to 5, are the bytes of `sphincs.sign`.
@@ -389,6 +392,7 @@ Two more, put in at `27c690a` on 2026-12-15, each run through the five drivers a
 
 ## What was not found upstream
 
-The issues and pull requests of `ethereum/lean-sphincs` up to #71 were read on 2026-12-11.
+The issues and pull requests of `ethereum/lean-sphincs` up to #71 were read on 2026-12-11, and the titles of #87 to #167 on 2026-12-23.
+Of those, #142, open, tests key generation and the top path at the automated profile, for #89, and #152, open, runs `wallet/key_derivation.py --check` in the workflow; none holds a signature of `sphincs.py` to its bytes (finding 7).
 Pull request #58 added a vector at a counter that is not the least; nothing there is about the randomizer.
 Pull request #80, merged that day, made the search of a randomizer a function and tests it over mocks: a loop that starts at 1 fails there, and a `sign` that hands it `R0 + 1` passes.

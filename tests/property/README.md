@@ -7,13 +7,14 @@ A driver generates inputs, runs the Lean specification over Keccak-f[1600], and 
 
 | Driver          | Holds                                                   | To                                                  | 100 cases   |
 | --------------- | ------------------------------------------------------- | --------------------------------------------------- | ----------- |
-| `hash-property` | `Scheme/Keccak.lean`, `Scheme/Shake.lean`               | hashlib, pycryptodome, FIPS 202                     | 23 s        |
-| `spec-property` | each function of `Scheme/Spec.lean`, and its signer     | `evm/sphincs.py`; `scripts/scheme.py` for the costs | 12 min 44 s |
-| `evm-property`  | the answer, the hash inputs and the gas of the verifier | `Spec.verify`, `evm/sphincs.py`, `evm/gas.json`     | 10 min 33 s |
+| `hash-property` | `Scheme/Keccak.lean`, `Scheme/Shake.lean`               | hashlib, pycryptodome, FIPS 202                     | 13 s        |
+| `spec-property` | each function of `Scheme/Spec.lean`, and its signer     | `evm/sphincs.py`; `scripts/scheme.py` for the costs | 15 min 30 s |
+| `evm-property`  | the answer, the hash inputs and the gas of the verifier | `Spec.verify`, `evm/sphincs.py`, the Foundry test   | 13 min 22 s |
 
-`slow-property` runs the key generation and the signer of `Scheme/Spec.lean` at the standard profile, `b = 10`, against the same two; and the signer at the automated profile, `b = 20`, on a key whose top nodes are numbered, against `sphincs.sign`: one case of each, 5 min 7 s.
+`slow-property` runs the key generation and the signer of `Scheme/Spec.lean` at the standard profile, `b = 10`, against the same two; and the signer at the automated profile, `b = 20`, on a key whose top nodes are numbered, against `sphincs.sign`: one case of each, 5 min 4 s.
 
-The times are of runs on 2026-12-15, side by side with four runs of seeded faults.
+The times are of runs on 2026-12-23 on `395169f`, the four side by side, and with runs of seeded faults.
+The verifier is the Geas one of #120, `evm/asm/main.eas`, whose bytecode the repository commits.
 
 ## Start here
 
@@ -30,7 +31,6 @@ This is a Lake package of its own. Nothing under `formal/`, `evm/` or `scripts/`
 
 ```sh
 (cd formal && lake exe cache get && lake build Scheme.Spec)  # once: Mathlib's files, and the scheme
-(cd evm && forge build)                                      # once: the bytecode of the verifier
 cd tests/property
 python3 -m venv .venv
 .venv/bin/pip install -r oracle/requirements.txt
@@ -71,12 +71,14 @@ A report gives the share of each kind of case. The minimums of those shares are 
 
 Findings 4 and 5 were properties in a group that must fail, of the driver `gate-property`, which went with the record; [findings/gate.md](findings/gate.md) keeps them. Findings 3 and 6 to 10 were each a seeded fault that the checks of the repository passed; those of 6 to 10 passed every property of `e1b1142` as well.
 At `395169f` the unit tests of `evm/test_sphincs.py` fail every one of those faults but P9, of finding 3: an automated key derived as another profile.
-So was finding 2, until #72: each of its three verifiers now fails ten of the 38 tests.
+So was finding 2, until #72; #120 has since replaced the verifier of that finding with the Geas one, which takes a single encoding of a call.
 Findings 6 to 10 are in [findings/spec.md](findings/spec.md), with the property that fails each.
-Of 55 faults seeded in the signer, the specification and the verifier, the drivers catch each at 100 cases; [findings/](findings/) lists them.
+Of 55 faults seeded in the signer, the specification and the generated verifier, the drivers caught each at 100 cases. Of 14 seeded in the Geas verifier at `395169f`, twelve fail a property on the call that they change, within 50 cases, and two fail the gas of the vectors alone: no property sets one high bit of a head word. [findings/](findings/) lists them.
 Sweeps of one-line mutants of the three, screened and sampled through the drivers, found findings 9 and 10 and two faults of the verifier that `forge test` fails; [findings/sweeps.md](findings/sweeps.md) records what else they found.
 No disagreement was found between the three on what a signature is.
 
+`e1b1142` is the commit `tests: update the suite for #90 and add edge properties` of this branch, as it was on `27c690a`.
+
 ## Not covered
 
-Key generation at `b = 20`, for its time: `slow-property` runs it at `b = 10`, and the signer at `b = 20` on a key whose top nodes are numbered. Three changes of `keygen` at `b = 19` or `b = 20` alone, of the sweep of [findings/sweeps.md](findings/sweeps.md), passed every driver; `lake build Proof.Spec.LiftSpec` fails each. The searches of the signer past a few thousand attempts. `evm/gen.py` at other parameters. The proofs.
+Key generation at `b = 20`, for its time: `slow-property` runs it at `b = 10`, and the signer at `b = 20` on a key whose top nodes are numbered. Three changes of `keygen` at `b = 19` or `b = 20` alone, of the sweep of [findings/sweeps.md](findings/sweeps.md), passed every driver; `lake build Proof.Spec.LiftSpec` fails each. The searches of the signer past a few thousand attempts. The init code `evm/bytecode/leansphincs_initcode.hex` and the library `evm/src/LeanSphincs.sol`, which `forge test` runs. `wallet/key_derivation.py`. The check of the imports in `scripts/check.py`. The gas of an accepted call as a formula. A head word of a call with one high bit set: finding 12. The proofs.

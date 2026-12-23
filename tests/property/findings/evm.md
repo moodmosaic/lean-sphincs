@@ -2,60 +2,60 @@
 
 Driver `Property/Evm.lean`, with `Property/Evm/Call.lean` and `Property/Evm/Game.lean`; oracles `oracle/evm.py` and `oracle/signer.py`.
 
-    (cd evm && forge build)
     cd tests/property
     lake exe evm-property 300
     MADHOUSE=1 HEDGEHOG_ONLY=signed lake exe evm-property 100
 
-The verifier is `evm/src/LeanSphincs.sol` at `27c690a`, compiled by `forge build` (forge 1.9.0, the compiler of `evm/foundry.toml`), 11,918 bytes of runtime code.
-It runs in the Python execution specs (`ethereum-execution` 2.20.0, Cancun), which give the status, the output, the gas of the frame and, by a patch of the `KECCAK256` instruction, every hash input.
-The gas that Foundry measures is that of the frame plus 136, the call from its test contract: with that added, the execution specs give the nine figures of `execution_gas_of_each_vector` in `evm/gas.json` to the unit.
+The verifier is `evm/bytecode/leansphincs.hex` at `395169f`: 10,362 bytes of runtime code, which geas v0.3.3 assembles from `evm/asm/main.eas` and `make -C evm check` holds to it.
+It runs in the Python execution specs (`ethereum-execution` 2.20.0, Prague, the rules of `evm/foundry.toml`), which give the status, the output, the gas of the frame and, by a patch of the `KECCAK256` instruction, every hash input.
+The gas that Foundry measures is that of the frame plus 145, the call from its test contract: with that added, the execution specs give the gas that `forge test -vv` prints for each of the ten accepted vectors, 80,783 to 80,861, to the unit.
+
+Up to `27c690a` the verifier was Yul that `evm/gen.py` wrote into `evm/src/LeanSphincs.sol`, and `evm/gas.json` held a model of its gas.
+Pull request #120 replaced it with the Geas verifier, and #128 and #138 made that one take a single encoding of a call.
+"What was tested", finding 3 and the faults G1 to G14 are of the Geas verifier.
+Findings 1 and 2, the faults V1 to V21 and the section on pull request #26 are of the generated verifier, and stand as they were written.
 
 ## What was tested
 
 | Property | Against | Cases | Result |
 | --- | --- | --- | --- |
-| the vectors of the Foundry test, and their gas | the 10 accepted and 27 refused vectors of `evm/test/LeanSphincs.t.sol`, `Spec.verify`, `evm/gas.json` | 37 | pass |
-| the worst case of the gas model is the recorded bound | `execution_gas_model` of `evm/gas.json`, maximised again over the digits | 1 | pass |
-| the other figures of `evm/gas.json` are those of the scheme and of the vectors | `evm/sphincs.py`, `scripts/scheme.py`, the call data of the 10 accepted vectors | 1 | pass |
-| the digit sum in lanes | the sum digit by digit | 3,000 | pass |
-| the digit sum of the verifier, on a code in the place of a hash | the sum digit by digit; `execution_gas_of_invalid_digit_sums` of `evm/gas.json` | 300 | pass |
-| a selector one bit away, and a call with value, revert | a revert | 300 | pass |
-| the verifier answers as the specification, hash by hash | `Spec.verify` over Keccak-f[1600], `sphincs.verify`, the ABI decoder of Solidity, the gas model and the bound | 300 | pass |
-| bytes that must be zero, set in more than one place, are refused | `Spec.verify` on the signature as signed, the bound | 75 | pass |
-| each bit that must be zero, set alone, is refused | `Spec.verify` on the signature as signed, the bound | 75 | pass |
-| a signature at a counter of `2^16` or more is accepted | `Spec.verify`, `sphincs.verify`, the gas model | 75 | pass |
-| a signature at an offset of 256 or more is accepted | `Spec.verify`, the bound | 75 | pass |
-| a root one bit from the key's is refused | `Spec.verify`, `sphincs.verify` | 300 | pass |
-| a refused call uses no more gas than the recorded bound | `execution_gas` of `evm/gas.json` | 300 | pass; failed at `1758c48`: finding 1 |
-| a refused call runs no more hashes than a verification | 900 | 300 | pass; failed at `1758c48`: finding 1 |
-| what the keys have signed is what the three verifiers take | a model of the signatures made (`Property/Evm/Game.lean`) | 1 script, 100 random sequences | pass |
+| the vectors of the Foundry test, and the gas that the README records | the 10 accepted and 27 refused vectors of `evm/test/LeanSphincs.t.sol`, `Spec.verify`; `CALLDATA` of `scripts/scheme.py`; the measured range of `README.md`, the bound of the Foundry test | 37 | pass |
+| the digit sum of the verifier, on a code in the place of a hash | the sum digit by digit | 100 | pass |
+| a selector one bit away, and a call with value, revert | a revert | 100 | pass |
+| the verifier answers as the specification, hash by hash | `Spec.verify` over Keccak-f[1600], `sphincs.verify`, the one encoding that the verifier takes, the bound | 100 | pass |
+| bytes of padding, set in more than one place, revert | a revert, before any hash | 25 | pass |
+| each bit of padding, set alone, reverts | a revert, before any hash | 25 | pass |
+| a signature at a counter of `2^16` or more is accepted | `Spec.verify`, `sphincs.verify`, the bound | 25 | pass |
+| a signature whose arguments lie elsewhere reverts | a revert, before any hash | 25 | pass |
+| a root one bit from the key's is refused | `Spec.verify`, `sphincs.verify` | 100 | pass |
+| a refused call uses no more gas than the bound of the Foundry test | 81,200 | 100 | pass |
+| a refused call runs no more hashes than a verification | 900 | 100 | pass |
+| what the keys have signed is what the three verifiers take | a model of the signatures made (`Property/Evm/Game.lean`) | 1 script, 20 random sequences | pass |
 
+The rows are of a run of 100 cases on 2026-12-23, and of 20 random sequences of the scenario run apart; the properties that run 25 make a signature each for a call that the fourth does not draw.
 "The fourth property" below is `the verifier answers as the specification, hash by hash`.
 
-`a root one bit from the key's is refused` signs for the key whose root differs in one bit, so that the signature reaches the root of the key and only the comparison of the roots refuses it.
-
-The two on a refused call flip one bit of the counter of the top layer of a signature. On the verifier of `1758c48` each failed on its first or second case, and they were kept in a group of findings that must fail. Upstream fixed the finding; they pass, and are in the group with the rest.
+The verifier takes one encoding of a call: the selector of `verify(bytes,bytes,bytes)`, the offsets `0x60`, `0xc0` and `0x120`, the lengths 40, 40 and 6,772, every byte of padding zero, 7,108 bytes in all, and no value.
+It reverts on any other before it hashes, and after that it does not revert: a signature refused at a digit sum or at the root returns false.
+`decode` of `Property/Evm/Call.lean` is that rule, and the model of every property: call data that it does not decode must revert with no call of Keccak-256, and call data that it decodes must return what `Spec.verify` answers, on the hash inputs of the specification.
 
 The fourth property draws a key, a message, a change and an encoding:
 
 - keys that keep `2^b` top leaves from any offset, so the top leaf takes any of its 20 bits;
-- a signature as signed, signed again at another counter, signed at a digit sum of 339 or 341, with a counter replaced, made for a root one bit away, with a bit flipped in any field, with two parts exchanged, for another message or key, shorter or longer;
-- the encoding of `abi.encodeCall`, and ten others: a dirty byte after `P`, the root or `m`; bytes between the head and the signature; bytes after it; less padding; a padding byte set; another length word; another offset word; call data cut short; an offset into the head; another selector.
-  The other length, offset and truncated encodings are also drawn at their boundaries: 0, 1, the head
-  words, `2^64`, the end of the body, and one byte either side.
+- a signature as signed, signed again at another counter, signed at a digit sum of 374 or 376, with a counter replaced, made for a root one bit away, with a bit flipped in any field, with two parts exchanged, for another message or key, shorter or longer;
+- the encoding of `abi.encodeCall`, and eight others: a byte of padding set after the key, the message or the signature; the arguments in another order, or behind bytes, each offset pointing at its own; bytes after the end; less padding; another length word; another offset word; call data cut short or longer by zero bytes; another selector.
+  The other length words are also drawn at 0, 1, one byte either side, the padded length and `2^64`; the other offset words at 0, 1, each of the three offsets and one byte either side, the end of the body, `2^64` and `2^255`.
 
-Half the cases pair a signature that would be accepted with one of the ten: an encoding shows on such a signature, and a change on call data that the decoder reads as written.
+Half the cases pair a signature that would be accepted with one of the eight, since the ABI decodes several of them to the same arguments, and the verifier must revert all the same.
 
-Seven properties make the calls that it does not:
+Six properties make the calls that it does not:
 
-- It sets one byte that must be zero, in one field. `bytes that must be zero, set in more than one place` sets up to four after `P`, after the root or after `m`, one after each, or the same bytes after `P` and after `m`: the verifier shifts those two words to their first such byte and takes the `or`, and the same bytes would cancel in an exclusive or.
-- Both set whole bytes of any value. `each bit that must be zero, set alone` sets one bit alone after `P`, after the root and after `m`: the first after the part, the last of the word, and one drawn at random. A shift one bit too long leaves out the first, and shows on that bit alone.
-- It signs a layer again at the second or third counter, which is a few hundred. `a signature at a counter of 2^16 or more` signs it at the first counter from a start up to `2^32 - 2^13`: no signer returns such a counter, and the verifier must take it, at the gas of the model.
-- It puts at most 80 bytes between the head and the signature. `a signature at an offset of 256 or more` puts 96 to 2,079 there, so the offset word has a second byte, with the padding after the signature or without.
+- It sets one byte of padding, in one place. `bytes of padding, set in more than one place` sets up to four after the key, the message or the signature, one after each, or the same bytes after the key and after the message: the verifier takes the `or` of the three paddings, and the same bytes would cancel in an exclusive or.
+- Both set whole bytes of any value. `each bit of padding, set alone` sets one bit alone after each of the three: the first after the part, the last of the word, and one drawn at random. The verifier reads a padding as one word, shifted to its last byte: a shift one bit too long leaves out the last bit, and shows on that bit alone.
+- It signs a layer again at the second or third counter, which is a few hundred. `a signature at a counter of 2^16 or more` signs it at the first counter from a start up to `2^32 - 2^13`: no signer returns such a counter, and the verifier must take it.
+- It puts at most 80 bytes before the arguments, or another order alone. `a signature whose arguments lie elsewhere` puts the three in each of the five other orders, at the canonical length of 7,108 bytes, and behind 96 to 2,079 bytes in any order: the ABI decodes each to the arguments of a valid call, and the verifier must revert.
 - It draws whole selectors and calls statically. `a selector one bit away, and a call with value` flips each bit of the selector of a valid call, and sends 1 wei or more with it.
-- No signature has a digit sum far from the target, and `the digit sum in lanes` runs the Python twin of the Yul that `evm/gen.py` writes. For `the digit sum of the verifier` the oracle answers the encoding hash of the bottom layer with a code of its choice: one whose digits sum to the target goes on to the chains, and any other is refused there, after 190 hashes, at the 25,185 gas that `evm/gas.json` records. The codes sum to 119 and 247, which are the target less 256 and less 128, to 374 and 376, to 0 and to 600.
-- `the other figures of evm/gas.json` reads what no other property does: the parameters and the sizes against `evm/sphincs.py` and `scripts/scheme.py`, the zero bytes of each vector counted again, the sample of 1,000 signatures within what the model gives, and the three refused calls in order under the bound.
+- No signature has a digit sum far from the target. For `the digit sum of the verifier` the oracle answers the encoding hash of the bottom layer with a code of its choice: one whose digits sum to the target goes on to the chains, and any other is refused there, after 190 hashes. The codes sum to 119 and 247, which are the target less 256 and less 128, to 374 and 376, to 0 and to 600.
 
 The scenario (`Property/Evm/Game.lean`) keeps a state: the signatures that keys have made, and for each one-time key the signatures it made.
 A one-time key can sign the same value at more than one counter, and each of those fits any signature that passes through its place.
@@ -65,10 +65,13 @@ A one-time key can sign the same value at more than one counter, and each of tho
 - `scenarioFrom` of lean-hedgehog runs them: the script once, or random sequences of 1 to 12 commands with `MADHOUSE=1`.
 - A verifier keeps no state, so the scenario reaches no rule that the fourth property cannot. It reaches signatures that no signer returned and that are valid, which the fourth property does not make.
 
-On 300 cases the verifier answered as the specification on every call, and reverted exactly when the decoder of Solidity does.
-On every call with no byte set that must be zero, the inputs of its KECCAK256 instructions were the inputs of the specification's Keccak-256, in the same order, and no other: 190, 422 or 654 on a signature refused at a digit sum, 900 on one that reaches the root.
-With such bytes set in more than one place the generated verifier refused, and its hash inputs were still those of the specification on the signature as signed: `evm/gen.py` says that none of those bytes enters a hash.
-No call, in any encoding, used more gas than the bound of `evm/gas.json`. On every call whose three digit sums are the target, accepted or refused at the root, the gas was `base + Σ digit_costs` to the unit.
+On 100 cases the verifier answered as the specification on every call in the canonical encoding, and reverted on every other.
+On every call that it did not revert, the inputs of its KECCAK256 instructions were the inputs of the specification's Keccak-256, in the same order, and no other: 190, 422 or 654 on a signature refused at a digit sum, 900 on one that reaches the root.
+On every call that it reverted it ran no hash.
+No call used more gas than 81,200, the bound under which the Foundry test holds an accepted vector; the frame of a call refused at the digit sum of the bottom, the middle or the top layer used 23,237, 41,961 or 60,524 on the refused vectors of that test.
+
+The repository no longer commits a model of the gas, and `README.md` gives the range of the ten vectors as measured.
+The gas of an accepted call is not held to a formula here.
 
 ## Findings
 
@@ -314,6 +317,8 @@ Two more, of one number each, that the sweep of the verifier in [sweeps.md](swee
 
 ## The Geas verifier of pull request #26
 
+This section is of 2026-12-11. Pull request #26 was closed on 2026-12-17 without a merge, and #120 put another Geas verifier in the place of the generated one.
+
 `LEANSPHINCS_VERIFIER_RUNTIME=<runtime of evm/geas/LeanSphincs.bin> lake exe evm-property 300` ran the hand-written verifier of the open pull request #26 (head `2dc93d8`, 14,037 bytes of runtime code) in the place of the generated one.
 
 - It answers as the specification on 300 cases, in every encoding, and on the 35 vectors.
@@ -329,12 +334,17 @@ No finding. It was run again on 2026-12-11 with the driver as it is now, the six
 
 ## Checked once, by hand
 
-The 390,040 gas of the calldata floor in the repository's `README.md` is `12,000 + 3,000 + 64 * 5,860`, with the figures of EIP-2780 and EIP-7976.
+The 469,912 gas of the calldata floor in the repository's `README.md` at `395169f` is `12,000 + 3,000 + 64 * 7,108`; at `27c690a` it was 390,040, the same sum at 5,860 bytes, with the figures of EIP-2780 and EIP-7976.
+
+The gas of a call that reaches the root, fitted on the 31 vectors of the Foundry test that do: 80,972 for the frame, less 3 for each bit set among the 170 of the FORS indices and the 30 of the leaf, within 4 gas. By that fit no call uses more than 81,120 with the 145 of the caller, under the 81,200 of the Foundry test. No property holds it.
+
+The bytecode of the open pull request #153 (head `0221469`, 10,295 bytes), which changes the chains of the verifier, ran in its place on 2026-12-23: the eleven properties of another bytecode pass at 100 cases.
 
 ## What was not found upstream
 
-The issues and pull requests of `ethereum/lean-sphincs` up to #71 were read on 2026-12-11.
+The issues and pull requests of `ethereum/lean-sphincs` up to #71 were read on 2026-12-11, and the titles of #87 to #167 on 2026-12-23.
 
+- Of those, #132, open, asks the canonical `true` of the Foundry test; #153, open, changes the chains of the verifier; #154, open, verifies the Geas runtime and init code against `Scheme.Spec`. None is about the padding set in more than one place, a digit sum far from the target, the low bit of the selector or a high bit of a head word: finding 3.
 - #67 is finding 1, found there by other means on the same day, and merged.
 - #55 and #56 are holes in the test vectors of the same kind as finding 2: the top leaf, and the digit sum. Both are closed.
 - #58 adds a vector at a counter that is not the least. The property here signs layers again at other counters.

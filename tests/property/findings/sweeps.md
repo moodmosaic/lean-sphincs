@@ -3,6 +3,8 @@
 The seeded faults of [spec.md](spec.md) and [evm.md](evm.md) were chosen by hand.
 To look for lines that no property reads, `evm/sphincs.py`, the verifier and the specification were changed line by line, each change a mutant; a screen told each from the clean code on a battery of calls of a few seconds, and a sample was run through the drivers.
 
+The sweep of the verifier is of the generated one, which #120 replaced with `evm/asm/main.eas`; no sweep of the Geas verifier was run.
+
 The sweeps were run at `34833cf`, whose `formal/`, `evm/` and `scripts/` are those of `27c690a`, on a port of the suite to the sizes of #90 made apart from `e1b1142`, with the properties of this branch.
 They found the gaps that P20 and P21 of [spec.md](spec.md) are, and the faults V20 and V21 of [evm.md](evm.md); this file records what else they found, and how far that goes.
 
