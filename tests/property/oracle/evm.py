@@ -43,6 +43,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import common  # noqa: E402
+import foundry  # noqa: E402
 import signer  # noqa: E402
 from common import sphincs, tohex, unhex  # noqa: E402
 from ethereum_types.bytes import Bytes20, Bytes32  # noqa: E402
@@ -169,34 +170,7 @@ def join(inputs):
 # The vectors of the Foundry test.
 
 
-def read_vectors():
-    path = os.path.join(common.ROOT, "evm", "test", "LeanSphincs.t.sol")
-    text = open(path).read()
-    part = r'hex"(\w+)"'
-    triple = rf"{part}, {part},\s*{part}"
-    # The first vector is a function of the test, which `scripts/check.py`
-    # reads too.
-    first = re.findall(
-        rf"pk = {part};\s*message = {part};\s*sig = {part};", text
-    )
-    assert len(first) == 1
-    accepted = [("python_key0_0", *first[0])]
-    accepted += re.findall(rf'check\("(\w+)", {triple}\)', text)
-    refused = re.findall(
-        rf"refused\(abi\.encodeCall\(v\.verify, \({triple}\)\), "
-        rf'"(\w+): accepted"\)',
-        text,
-    )
-
-    def parts(words):
-        return tuple(bytes.fromhex(word) for word in words)
-
-    accepted = [(label, *parts(rest)) for label, *rest in accepted]
-    refused = [(label, *parts(rest)) for *rest, label in refused]
-    return accepted, refused
-
-
-ACCEPTED, REFUSED = read_vectors()
+ACCEPTED, REFUSED = foundry.read_vectors()
 
 
 def show_vector(vector):

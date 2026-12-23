@@ -842,6 +842,49 @@ def leanVectors (oracle : Oracle) : Property IO := propertyM do
         same === "1"
       | _ => failWith s!"the oracle answered {answer.take 200}"
 
+/-- The vectors of the Foundry test are the signatures that `sphincs.py`
+makes today: those that the verifier accepts and those that it refuses, each
+signed again from the seeds and the messages of `evm/gen.py` at `27c690a`
+(`oracle/foundry.py`), byte for byte.
+
+`scripts/check.py` made them again at every run until #120 removed the
+generator.  Since then a signer that signs other bytes, and verifies them,
+passes every check of the repository: finding 7 of findings/spec.md. -/
+def foundryVectors (oracle : Oracle) : Property IO := propertyM do
+  pure do
+    let answer ← oracle.ask ["foundry"]
+    let (held, made) ← match answer.splitOn "\t" with
+      | [held, made] => pure (held.splitOn ",", made)
+      | _ => failWith s!"the oracle answered {answer.take 200}"
+    ensure (held.length ≥ 34) s!"the test has {held.length} vectors"
+    annotate s!"the test has {held.length} vectors, and oracle/foundry.py \
+      makes {made}"
+    made === toString held.length
+    -- The vectors that differ, each with the first of its parts that does.
+    let mut differing : List String := []
+    for label in held do
+      let answer ← oracle.ask ["foundryvector", label]
+      match (answer.splitOn "\t").map unhex? with
+      | [some pk, some m, some sig, some madePk, some madeM, some madeSig] =>
+        ensure (!madeSig.isEmpty)
+          s!"oracle/foundry.py makes no vector of the label {label}"
+        let parts := [("the key", pk, madePk), ("the message", m, madeM)] ++
+          ((partsOf sig).zip (partsOf madeSig)).map
+            fun ((name, part), (_, other)) => (name, part, other)
+        match parts.find? fun (_, part, other) => part != other with
+        | some (name, _, _) => differing := s!"{label} ({name})" :: differing
+        | none =>
+          if sig != madeSig then
+            differing := s!"{label} (its length)" :: differing
+      | _ => failWith s!"the oracle answered {answer.take 200}"
+    let named := ", ".intercalate (differing.reverse.take 6)
+    let more := if differing.length > 6
+      then s!", and {differing.length - 6} more" else ""
+    ensure differing.isEmpty
+      s!"{differing.length} of the {held.length} vectors of the Foundry test \
+        are not what sphincs.py signs, each named with the first part that \
+        differs: {named}{more}"
+
 /-- A whole signature: the bytes of the Python signer, a signature for the verifier, at the cost of the model. -/
 def wholeSignature (oracle : Oracle) (model : String → Nat) : Property IO := propertyM do
   let seed ← forAll (Gen.integral (.constant 0 1))
@@ -1119,6 +1162,8 @@ def main (args : List String) : IO UInt32 := do
     ("a signature of a message of another length is refused by both verifiers",
       (((verifyMessageLengths oracle).withTests (few 2)).withCoverFrom (fewOf long 2)).withShrinks 20),
     ("the known answers of formal/Tests/Spec.lean are those of sphincs.py", (leanVectors oracle).withTests 1),
+    ("the vectors of the Foundry test are those that sphincs.py signs",
+      (foundryVectors oracle).withTests 1),
     ("a whole signature is the Python signer's, at the cost of the model",
       ((wholeSignature oracle model).withTests (few 50)).withShrinks 0)] select
   pure (if ok then 0 else 1)
