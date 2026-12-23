@@ -1,6 +1,27 @@
 # The record of the Lean build: property tests
 
-Driver `Property/Gate.lean`, oracle `oracle/gate.py`.
+Retired.
+Pull request #129 (`ba93f9f`, 2026-12-18) removed `formal/BUILT` and `scripts/check.py --built`, which is all that this driver held.
+The driver `Property/Gate.lean` and its oracle `oracle/gate.py` were removed from the suite after it: on `395169f` the oracle stops at the missing `formal/BUILT` before the first case.
+
+Both findings below are closed by the removal: no record is left to be stale.
+`scripts/check.py` now says that it does not run `lake build`, and the job `Lean` of `.github/workflows/ci.yml` runs the build.
+
+What `scripts/check.py` checks of the sources of `formal/` at `395169f` is that `formal/leanSphincs.lean` imports every module under `Model/`, `Scheme/`, `Statements/` and `Proof/` (#114).
+By hand, on a clean export of `395169f`:
+
+| Change | `python3 scripts/check.py` |
+| --- | --- |
+| an empty `formal/Proof/ZzAdded.lean` added | `DIFFERS`: a missing import |
+| `formal/Scheme/Shake.lean` renamed to `Shake.lean.lean` | `DIFFERS`: a missing import, and an import of a module that is not there |
+| an empty source added under `formal/Tests/`, or at the top of `formal/` | `ok` |
+| `formal/Tests/Spec.lean` renamed | `ok` |
+| the last line of `verify` in `formal/Scheme/Spec.lean` made `pure (decide (M = M))` | `ok` |
+
+The last three are outside what the check claims: it reads the names of the modules of four directories, and the build is the check of the rest.
+No property of the suite holds that check.
+
+The rest of this file is the record as it stood at `e9adf0e`, with the driver that it names.
 
     cd tests/property
     lake exe gate-property 100
