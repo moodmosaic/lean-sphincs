@@ -10,7 +10,6 @@ A driver generates inputs, runs the Lean specification over Keccak-f[1600], and 
 | `hash-property` | `Scheme/Keccak.lean`, `Scheme/Shake.lean`               | hashlib, pycryptodome, FIPS 202                     | 23 s        |
 | `spec-property` | each function of `Scheme/Spec.lean`, and its signer     | `evm/sphincs.py`; `scripts/scheme.py` for the costs | 12 min 44 s |
 | `evm-property`  | the answer, the hash inputs and the gas of the verifier | `Spec.verify`, `evm/sphincs.py`, `evm/gas.json`     | 10 min 33 s |
-| `gate-property` | the record `formal/BUILT`                               | a change of one file of `formal/`                   | 16 s        |
 
 `slow-property` runs the key generation and the signer of `Scheme/Spec.lean` at the standard profile, `b = 10`, against the same two; and the signer at the automated profile, `b = 20`, on a key whose top nodes are numbered, against `sphincs.sign`: one case of each, 5 min 7 s.
 
@@ -25,7 +24,7 @@ The times are of runs on 2026-12-15, side by side with four runs of seeded fault
 | See how a key or a call is drawn    | [Property/Evm/Call.lean](Property/Evm/Call.lean) |
 | See where an answer comes from      | [oracle/](oracle/), one process per driver       |
 
-This is a Lake package of its own. Nothing under `formal/`, `evm/` or `scripts/` is changed, and `formal/BUILT` is untouched.
+This is a Lake package of its own. Nothing under `formal/`, `evm/` or `scripts/` is changed.
 
 ## Run
 
@@ -39,7 +38,6 @@ python3 -m venv .venv
 lake exe hash-property                                       # 100 cases of each property
 lake exe spec-property
 lake exe evm-property
-lake exe gate-property
 lake exe evm-property 300                                    # another number of cases
 lake exe slow-property                                       # the standard profile, and an automated signature
 ```
@@ -61,15 +59,15 @@ A report gives the share of each kind of case. The minimums of those shares are 
 | 1  | A refused call could use more gas and hashes than the stated worst case                         | fixed upstream by #67               |
 | 2  | The Foundry test never varied the encoding of a call: three wrong verifiers passed all 38 tests | fixed upstream by #72               |
 | 3  | No vector takes the first randomizer, and none is of the automated profile                      | stands: issue #89, pull request #94 |
-| 4  | `formal/BUILT` does not cover the lakefile, the toolchain or the manifest                       | stands                              |
-| 5  | `formal/BUILT` is taken over the sources joined end to end, without their names                 | stands                              |
+| 4  | `formal/BUILT` does not cover the lakefile, the toolchain or the manifest                       | closed: #129 removed the record     |
+| 5  | `formal/BUILT` is taken over the sources joined end to end, without their names                 | closed: #129 removed the record     |
 | 6  | No driver compared a whole signature of the automated profile                                   | covered here by `slow-property`     |
 | 7  | No check holds the number of attempts of `sphincs.py`'s searches to the specification's         | covered here                        |
 | 8  | No check makes an automated key with `sphincs.keygen`                                           | covered here                        |
 | 9  | No check gives `sphincs.verify` a signature of a message of another length                      | covered here                        |
 | 10 | No check holds `sphincs.verify` to refuse a part of another length before it hashes             | covered here                        |
 
-Findings 4 and 5 are properties in a group that must fail: the driver fails when one passes. Finding 3 is a seeded fault that the checks of the repository pass. So are findings 6 to 10, which every property of `e1b1142` passed as well.
+Findings 4 and 5 were properties in a group that must fail, of the driver `gate-property`, which went with the record; [findings/gate.md](findings/gate.md) keeps them. Finding 3 is a seeded fault that the checks of the repository pass. So are findings 6 to 10, which every property of `e1b1142` passed as well.
 So was finding 2, until #72: each of its three verifiers now fails ten of the 38 tests.
 Findings 6 to 10 are in [findings/spec.md](findings/spec.md), with the property that fails each.
 Of 55 faults seeded in the signer, the specification and the verifier, the drivers catch each at 100 cases; [findings/](findings/) lists them.

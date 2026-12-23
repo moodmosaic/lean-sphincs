@@ -1,6 +1,5 @@
 # Property tests of leanSPHINCS, written with lean-hedgehog.
-# A separate package outside formal/, so the proofs gain no dependency and
-# formal/BUILT, which hashes every Lean source under formal/, stays as it is.
+# A separate package outside formal/, so the proofs gain no dependency.
 name = "leanSphincsProperty"
 # The dependencies of formal/ are already fetched and built there.
 packagesDir = "../../formal/.lake/packages"
@@ -42,10 +41,6 @@ root = "Property.Spec"
 [[lean_exe]]
 name = "evm-property"
 root = "Property.Evm"
-
-[[lean_exe]]
-name = "gate-property"
-root = "Property.Gate"
 
 # Two minutes a case.
 [[lean_exe]]
