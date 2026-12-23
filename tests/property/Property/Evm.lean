@@ -426,14 +426,17 @@ def oneBitAfter (oracle : Oracle) (selector : List UInt8) (bound : Option Nat) :
             s!"with bit {bit} after {name} set the verifier runs \
               {result.inputs.length} hashes before it reverts"
 
-/-- Where the search of a counter starts: at `2^16` or more, and far enough below `2^32` to find one. -/
+/-- Where the search of a counter starts: at `2^16` or more, and `2^15` or
+more below `2^32`.  One counter in some 2,000 has digits that sum to the
+target, so the search ends below `2^32`, where a counter of four bytes
+ends. -/
 def genHighStart : Gen Nat :=
   Gen.choice [
     pure 0xfedcba98,
     (0x01000000 + ·) <$> Gen.nat (.constant 0 0x00ff0000),
     (0x00010000 + ·) <$> Gen.nat (.constant 0 0x00fe0000),
-    (0xffff0000 + ·) <$> Gen.nat (.constant 0 0xe000),
-    Gen.nat (.constant 0x00010000 0xffffe000)]
+    (0xffff0000 + ·) <$> Gen.nat (.constant 0 0x8000),
+    Gen.nat (.constant 0x00010000 0xffff8000)]
 
 /-- Whether the four bytes of a counter are distinct and not 0, as those of the vector of pull request #73. -/
 def distinctBytes : List UInt8 → Bool
