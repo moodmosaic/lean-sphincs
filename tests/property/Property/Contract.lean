@@ -12,7 +12,10 @@ number of those statements is held to what they do:
 
 * a frame of the initcode returns the verifier for 2,180 gas, and with
   value reverts for 20: on any gas, with bytes after it, and in a static
-  frame.
+  frame;
+* a creation from it, by a transaction, by CREATE and by CREATE2, leaves
+  the verifier at the address when its frame has 2,180 gas and 200 more for
+  each byte of the verifier, and nothing on any less.
 
 ```
 lake exe contract-property        # 100 cases of each.
@@ -143,6 +146,87 @@ def initcodeFrame (s : Setup) : Property IO := propertyM do
         used === toString valueGas
     | _ => failWith s!"the oracle answered {answer.take 200}"
 
+/-- How a contract is created. -/
+inductive How where
+  | tx
+  | create
+  | create2
+  /-- By CREATE, in a contract that was called statically. -/
+  | static
+  deriving Repr, BEq
+
+def How.name : How → String
+  | .tx => "tx"
+  | .create => "create"
+  | .create2 => "create2"
+  | .static => "static"
+
+/-- A creation from the initcode leaves the verifier at its address when
+its frame has the gas of the initcode and of the deposit, 2,074,580, and
+then uses exactly that; on any less, and with value, it leaves no code.  The
+code it leaves has the hash that the library asks for, and answers a call
+as the verifier that the other drivers run.
+
+The creation is a transaction, CREATE or CREATE2 with any salt, with bytes
+after the initcode or none.  A contract that was called statically creates
+nothing.  A transaction pays at least the floor of its call data, so one
+with less gas than that is not taken. -/
+def creation (s : Setup) : Property IO := propertyM do
+  let how ← forAll (Gen.element [How.tx, .create, .create2, .create2,
+    .static])
+  let salt ← forAllWith hex (Gen.frequency [
+    (1, pure (List.replicate 32 0)), (3, genBytesN 32)])
+  let value ← forAll genValue
+  let full := creationGas s
+  let gas ← forAll (Gen.frequency [(5, genAround full),
+    (2, genAround initGas), (2, genAround valueGas),
+    (2, Gen.nat (.constant 0 3000000)), (1, (full + ·) <$> genNatBits 20)])
+  let appended ← forAllWith hex genFew
+  let call ← forAll (genCall s)
+  pure do
+    let calldata ← callData s call
+    let deploys := value = 0 && gas ≥ full
+    -- A frame that returns the code and cannot pay for it loses its gas.
+    let uses := if deploys then full
+      else if value = 0 then gas else min gas valueGas
+    cover 8 "the verifier is created" (deploys && how != .static)
+    cover 1 "exactly the gas of a creation" (gas = full && value = 0)
+    cover 1 "one gas less than a creation" (gas + 1 = full && value = 0)
+    cover 3 "the initcode returns, and the deposit is not paid"
+      (value = 0 && gas ≥ initGas && gas < full)
+    cover 5 "a creation with value" (value ≠ 0)
+    for kind in [How.tx, .create, .create2, .static] do
+      cover 8 s!"by {kind.name}" (how == kind)
+    cover 10 "by CREATE2, at the salt of zero or at another"
+      (how == .create2)
+    let answer ← s.oracle.ask ["create", how.name, hex salt,
+      toString value, toString gas, hex appended, hex calldata]
+    match answer.splitOn "\t" with
+    | [status, result, address, given, used, floor, code, after] =>
+      if how == .static then
+        status === "halt:WriteInStaticContext"
+        code === "-"
+      else if how == .tx && gas < floor.toNat?.getD 0 then
+        status === "InsufficientTransactionGasError"
+      else
+        status === "ok"
+        given === toString gas
+        let floor := if how == .tx then floor.toNat?.getD 0 else 0
+        used === toString (max uses floor)
+        if how != .tx then
+          result === (if deploys then hex (List.replicate 12 0) ++ address
+            else hex (word 0))
+        if deploys then
+          ensure (unhex? code == some s.runtime)
+            s!"the creation leaves other code than the verifier: \
+              {code.length / 2} bytes"
+          run (keccak256 s.runtime) === s.codehash
+          let direct ← callVerifier s.oracle calldata
+          after === s!"{direct.status},{hex direct.output},{direct.gas}"
+        else
+          code === "-"
+    | _ => failWith s!"the oracle answered {answer.take 200}"
+
 end ContractProperty
 
 open ContractProperty in
@@ -173,5 +257,8 @@ def main (args : List String) : IO UInt32 := do
   let ok ← checkGroup "contract" [
     ("a frame of the initcode returns the verifier for 2,180 gas, and \
       reverts for 20 with value",
-      ((initcodeFrame s).withTests cases).withCoverFrom long)] select
+      ((initcodeFrame s).withTests cases).withCoverFrom long),
+    ("a creation leaves the verifier when its frame has 2,074,580 gas, and \
+      nothing on less",
+      ((creation s).withTests cases).withCoverFrom long)] select
   pure (if ok then 0 else 1)
