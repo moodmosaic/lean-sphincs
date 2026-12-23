@@ -334,6 +334,14 @@ def callVerifier (oracle : Oracle) (calldata : List UInt8) : TestT IO Result := 
     | _, _, _ => failWith s!"the oracle answered {answer.take 200}"
   | _ => failWith s!"the oracle answered {answer.take 200}"
 
+/-- The status of a call and what it returned: `true` and `false` for the
+two words of a boolean. -/
+def showAnswer (result : Result) : String :=
+  if result.output.isEmpty then result.status
+  else if result.output == word 1 then s!"{result.status} true"
+  else if result.output == word 0 then s!"{result.status} false"
+  else s!"{result.status} {hex result.output}"
+
 /-- The Keccak-256 inputs of a run of the specification, in order. -/
 def hashInputs (calls : Calls) : TestT IO (List (List UInt8)) :=
   match (paddedInputs calls).mapM unpadKeccak with
