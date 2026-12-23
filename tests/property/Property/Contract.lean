@@ -17,7 +17,10 @@ number of those statements is held to what they do:
   the verifier at the address when its frame has 2,180 gas and 200 more for
   each byte of the verifier, and nothing on any less;
 * the library takes an account whose code is the verifier and no other,
-  by what EXTCODEHASH gives for it.
+  by what EXTCODEHASH gives for it;
+* a caller that holds 82,353 gas before a static call of the warm verifier
+  forwards 80,968, the most that a frame of the verifier uses, and one that
+  holds a gas less forwards less.
 
 ```
 lake exe contract-property        # 100 cases of each.
@@ -338,6 +341,118 @@ def codeHash (s : Setup) : Property IO := propertyM do
         frame === direct.status
       | _ => failWith s!"the oracle answered {answer.take 200}"
 
+/-- The gas that a caller holds before its call. -/
+inductive Held where
+  /-- A number of the statement. -/
+  | stated (gas : Nat)
+  /-- The least that forwards the gas of the call, less 3 and more
+  `offset`. -/
+  | near (offset : Nat)
+  | any (gas : Nat)
+  deriving Repr
+
+/-- The gas operand of the call. -/
+inductive Operand where
+  | all
+  /-- The gas of the call, less 3 and more `offset`. -/
+  | near (offset : Nat)
+  | any (gas : Nat)
+  deriving Repr
+
+/-- What a call instruction charges for a warm account. -/
+def warmGas : Nat := 100
+
+/-- The gas that a frame gets from a caller that holds `held` before a
+static call of a warm account: all but a 64th of what is left after the
+call is paid for, and no more than the operand. -/
+def forwarded (held operand : Nat) : Nat :=
+  let left := held - warmGas
+  min operand (left - left / 64)
+
+/-- The least gas to hold that forwards `gas`. -/
+def leastHeld (gas : Nat) : Nat := Id.run do
+  let mut held := gas + warmGas
+  while forwarded held (2 ^ 256 - 1) < gas do
+    held := held + 1
+  return held
+
+/-- What the caller of the oracle uses after its call. -/
+def callerAfter : Nat := 19
+
+/-- The frame of the verifier gets the gas of EIP-150, on any gas held and
+any operand, and answers when that is the gas of its call or more; on less
+it runs out, and the caller sees a call that failed.
+
+The numbers of the statement: 82,353 held is the least that forwards
+80,968, and 81,068, which is 80,968 and the 100 of the call, forwards
+79,703. -/
+def forwarding (s : Setup) : Property IO := propertyM do
+  let call ← forAll (genCall s)
+  let held ← forAll (Gen.frequency [
+    (3, Held.stated <$> Gen.element [82353, 82352, 81068]),
+    (4, Held.near <$> Gen.nat (.constant 0 6)),
+    (2, Held.any <$> Gen.nat (.constant 0 200000)),
+    (1, Held.any <$> genNatBits 24)])
+  let operand ← forAll (Gen.frequency [
+    (5, pure Operand.all),
+    (2, Operand.near <$> Gen.nat (.constant 0 6)),
+    (1, Operand.any <$> Gen.nat (.constant 0 200000))])
+  pure do
+    leastHeld gasBound === 82353
+    forwarded 82353 (2 ^ 256 - 1) === gasBound
+    forwarded 82352 (2 ^ 256 - 1) === gasBound - 1
+    forwarded (gasBound + warmGas) (2 ^ 256 - 1) === 79703
+    let calldata ← callData s call
+    let direct ← callVerifier s.oracle calldata
+    let held := match held with
+      | Held.stated gas => gas
+      | Held.near offset => leastHeld direct.gas - 3 + offset
+      | Held.any gas => gas
+    let operand := match operand with
+      | Operand.all => 2 ^ 256 - 1
+      | Operand.near offset => direct.gas - 3 + offset
+      | Operand.any gas => gas
+    let gets := forwarded held operand
+    cover 2 "82,353 held, and 80,968 forwarded"
+      (held = 82353 && gets = gasBound)
+    cover 2 "82,352 held, and 80,967 forwarded"
+      (held = 82352 && gets + 1 = gasBound)
+    cover 2 "81,068 held, and 79,703 forwarded"
+      (held = 81068 && gets = 79703)
+    cover 10 "the frame gets the gas of its call, or more"
+      (held ≥ warmGas && gets ≥ direct.gas)
+    cover 10 "the frame gets less than the gas of its call"
+      (held ≥ warmGas && gets < direct.gas)
+    cover 2 "the frame gets exactly the gas of its call"
+      (held ≥ warmGas && gets = direct.gas)
+    cover 2 "the frame gets one gas less than its call uses"
+      (held ≥ warmGas && gets + 1 = direct.gas)
+    cover 5 "the operand is what bounds the gas" (operand < 2 ^ 255)
+    let answer ← s.oracle.ask ["forward", toString held, toString operand,
+      "-", hex calldata]
+    match answer.splitOn "\t" with
+    | [status, success, size, output, seen, given, used, frame] =>
+      seen === toString held
+      if held < warmGas then
+        status === "halt:OutOfGasError"
+        given === "-"
+      else
+        given === toString gets
+        let answers := gets ≥ direct.gas
+        let uses := if answers then direct.gas else gets
+        used === toString uses
+        frame === (if answers then direct.status else "halt:OutOfGasError")
+        -- What the caller has left for its last instructions.
+        if held - warmGas - uses ≥ callerAfter then
+          status === "ok"
+          let returns := answers && direct.status == "ok"
+          success === (if returns then "1" else "0")
+          size === (if returns then "32" else "0")
+          if returns then output === hex direct.output
+        else
+          status === "halt:OutOfGasError"
+    | _ => failWith s!"the oracle answered {answer.take 200}"
+
 end ContractProperty
 
 open ContractProperty in
@@ -374,5 +489,8 @@ def main (args : List String) : IO UInt32 := do
       ((creation s).withTests cases).withCoverFrom long),
     ("the library takes the account whose code is the verifier, and no \
       other",
-      ((codeHash s).withTests cases).withCoverFrom long)] select
+      ((codeHash s).withTests cases).withCoverFrom long),
+    ("a caller forwards the gas of EIP-150: 82,353 held is the least that \
+      forwards 80,968",
+      ((forwarding s).withTests cases).withCoverFrom long)] select
   pure (if ok then 0 else 1)
