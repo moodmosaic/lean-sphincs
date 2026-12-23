@@ -42,6 +42,10 @@ root = "Property.Spec"
 name = "evm-property"
 root = "Property.Evm"
 
+[[lean_exe]]
+name = "wallet-property"
+root = "Property.Wallet"
+
 # Two minutes a case.
 [[lean_exe]]
 name = "slow-property"
