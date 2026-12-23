@@ -58,6 +58,14 @@
 #     leanvectors                                   `<name>=<0 or 1>` each: a vector of formal/Tests/Spec.lean is
 #                                                   what sphincs.py makes.
 #
+# The vectors of the Foundry test, with `foundry.py`:
+#
+#     foundry                  `<labels> <count>`: the vectors of the test,
+#                              joined by `,`, and how many are made again.
+#     foundryvector <label>    `<pk> <m> <sig> <pk> <m> <sig>`: the vector of
+#                              that label in the test, then as sphincs.py
+#                              makes it; `-` where there is none.
+#
 # Bytes are in hexadecimal, `-` for none.  A list is joined by `,`, and `.` is the empty list.
 # A node is `tree:<P>:<layer>:<tree>` or `fors:<P>:<tree>:<leaf>:<c>`.
 # An answer that the reference has none for is `none`.
@@ -74,6 +82,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import common  # noqa: E402
+import foundry  # noqa: E402
 import signer  # noqa: E402
 from common import scheme, sphincs, tohex, unhex  # noqa: E402
 
@@ -438,6 +447,16 @@ def answer(words):
             return ("true" if ok else "false") + "\t" + str(len(inputs))
         case ["model"]:
             return "\t".join(f"{name}={getattr(scheme, name)}" for name in MODEL)
+        case ["foundry"]:
+            accepted, refused = foundry.read_vectors()
+            held = [label for label, *_ in accepted + refused]
+            return ",".join(held) + "\t" + str(len(foundry.remade()))
+        case ["foundryvector", label]:
+            accepted, refused = foundry.read_vectors()
+            held = {name: rest for name, *rest in accepted + refused}
+            none = (b"", b"", b"")
+            parts = (*held.get(label, none), *(foundry.find(label) or none))
+            return "\t".join(tohex(part) for part in parts)
         case ["leanvectors"]:
             return lean_vectors()
         case ["keygencost", b]:
