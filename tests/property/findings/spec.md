@@ -86,7 +86,10 @@ Each row of `spec-property` is one function of the specification, on generated a
 
 ### 1. No vector takes the first randomizer, and none is of the automated profile
 
-Reported as issue #89 on 2026-12-11; pull request #94 adds a vector that takes `R0`. On `e9adf0e` the four changes named here pass `scripts/check.py`.
+Fixed upstream for the first randomizer; the half on the automated profile stands.
+Reported as issue #89 on 2026-12-11. Pull request #94, merged on 2026-12-18 as `aa96d6b`, is a unit test of a signature that takes `R0`: at `395169f` the change below fails it, `test_sign_takes_first_randomizer`.
+Issue #89 is open. No known answer is of an automated key, and P9 passes the checks of `395169f`; P11 and P12 fail the unit test of #120 that makes a key, signs and verifies under both names of a profile.
+The rest of this section is as it was written at `e9adf0e`, where the four changes named here passed `scripts/check.py`.
 
 - Where: `evm/gen.py`, the vectors; `formal/Tests/Spec.lean`, the known answers of the randomizer.
 - `sign` tries `R0`, `R0 + 1`, … and takes the first whose top leaf is kept. For standard users that is one try in 256 on average, so a vector takes `R0` itself once in 256.
@@ -209,6 +212,11 @@ Finding 10 of the README.
 
 Findings 6 to 10 of the README are holes of the checks, of the kind of its finding 3; none is a defect of the signer or of the verifier.
 
+At `395169f` a unit test fails the fault of each of findings 6 to 10 of the README.
+Pull request #140, merged on 2026-12-21 as `ccfec6c`, added the tests of findings 7, 9 and 10 of the README: the constants of `sphincs.py` read against `formal/Scheme/Spec.lean`, a message of another length in `verify`, and the lengths checked before any hash.
+P15, P17 and P18, of findings 6 and 8, fail the test of #120 that makes a key, signs and verifies under both names of a profile, at small parameters.
+"At `395169f`" below has each fault.
+
 ## Seeded faults
 
 Each fault was put in alone, the checks run, and the fault taken out.
@@ -263,6 +271,34 @@ Seven more, each of one line, put in `evm/sphincs.py` at `27c690a` on 2026-12-15
 - Every property that the table does not name passed each, in all five drivers. Of the properties named, `a part of another length is refused before any call` is of `e1b1142`, and is changed here for finding 6; the others were added here.
 - P13 signs as the specification unless the least counter of the value is 0, which it is for one value in 2,017. `a one-time key whose least counter is 0, 1 or 2` asks the oracle for such a value, and fails on its first case: the specification finds the counter 0, and `sphincs.wots_sign`, stopped at one attempt, finds none.
 
+### At `395169f`
+
+`evm/sphincs.py` at `395169f` is the file of `27c690a` but for a line of its docstring.
+On 2026-12-23 each fault of the three tables above whose text is kept was put alone in a clean export of `395169f`, with no suite in it, and `scripts/check.py` and the unit tests of `evm/test_sphincs.py` run, as the workflow runs them.
+The unit tests are 12: #120 added one, #94 one, #140 three.
+`scripts/check.py` passes every fault of the table: of `sphincs.py` it runs `verify` on one vector.
+
+| | The unit tests | `spec-property` at `395169f` |
+| --- | --- | --- |
+| P1 | fail: `test_wots_counter_first_last_and_exhaustion` | fails: the search of a counter; a one-time signature |
+| P7, at the call | fail: `test_sign_takes_first_randomizer`, `test_randomizer_exhaustion_propagates_to_sign` | fails: the randomizer of a signature of `sphincs.py`; the search inside `sphincs.sign` |
+| P7, in the loop | fail: those two, `test_randomizer_first_attempt_for_automated_profile`, `test_randomizer_wrap_and_last_attempt` | fails: those two; the search of a randomizer, across the wrap and at an edge |
+| P8 | fail: `test_randomizer_wrap_and_last_attempt` | fails: the search of a randomizer, across the wrap and at an edge; the search inside `sphincs.sign` |
+| P9 | pass | fails: the first read of key generation at the two profiles |
+| P10 | fail: `test_wrong_message_length_returns_none` | fails: a message of another length is refused by both signers |
+| P11 | fail: `test_unmocked_keygen_sign_verify_roundtrip` | fails: the first read of key generation at the two profiles |
+| P12, one sibling short at `b = 20` | fail: `test_unmocked_keygen_sign_verify_roundtrip` | fails: the top path of a signature of `sphincs.py`, at the two profiles |
+| P13 | fail: `test_wots_counter_first_last_and_exhaustion` | fails: a one-time key whose least counter is 0, 1 or 2 |
+| P15 | fail: `test_unmocked_keygen_sign_verify_roundtrip` | `slow-property` fails: a whole signature of the automated profile |
+| P17, P18 | fail: `test_unmocked_keygen_sign_verify_roundtrip` | fails: `sphincs.keygen` reads `b`, not the names of the two profiles |
+| P16 | fail: `test_constants_are_those_of_the_specification` | fails: the parameters of the specification are those of `sphincs.py` |
+| P20 | fail: `test_verify_refuses_a_message_of_another_length`, `test_verify_input_checks_precede_hashing` | fails: a signature of a message of another length is refused by both verifiers; a part of another length is refused before any call |
+| P21 | fail: `test_verify_input_checks_precede_hashing` | fails: a part of another length is refused before any call |
+
+- The last column is of a run of the properties that the faults were written against, on the suite at `395169f`: a fault fails the properties named and passes the others of that run. The rest of the driver was not run on the faults.
+- P9 is what stands of finding 1: an automated key derived as profile 4 signs and verifies, and nothing upstream holds a key of that profile to a known answer.
+- With `ATTEMPTS` of `formal/Scheme/Spec.lean` made `2^31`, L15 below, `test_constants_are_those_of_the_specification` fails as well.
+
 ### In `formal/Scheme/Spec.lean`
 
 | | Fault | `spec-property` | `evm-property` |
@@ -291,6 +327,7 @@ Four more, each of one line:
 | L13 | the automated profile keeps `2^17` top leaves | fails: the two profiles; the first read of key generation at the two profiles |
 
 - The driver as it was could see none of them: key generation ran at heights 0 to 7, where `b` modulo 8 is `b`; nothing gave `sign` a message of another length, or `verify` an empty one; nothing read `Profile.b`.
+- Put in again on 2026-12-23, in `formal/Scheme/Spec.lean` at `395169f` with L13 at `2^19`, each fails the properties named, and no other of the nine it was run against.
 - They were not run against `evm-property`, nor against the build of `formal/`.
 
 Two more, put in at `27c690a` on 2026-12-15, each run through the five drivers at 100 cases and `lake build Proof.Spec.LiftSpec`:
