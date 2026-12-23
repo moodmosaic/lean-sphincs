@@ -217,4 +217,46 @@ def runsOnItsGas (oracle : Oracle) (selector : List UInt8) :
       result.gas === gas
       ensure kept s!"with {gas} gas the frame changed the state"
 
+/-- The gas that the statement gives for the vectors of the Foundry test,
+of the frame alone: the least and the most of those it accepts, of the one
+signed under the target at the bottom layer, and of a call with a byte of
+padding set. -/
+def fixtureGas (oracle : Oracle) (selector : List UInt8) :
+    Property IO := propertyM do
+  pure do
+    let counts ← oracle.ask ["counts"]
+    let (accepted, refused) ←
+      match (counts.splitOn "\t").map String.toNat? with
+      | [some accepted, some refused] => pure (accepted, refused)
+      | _ => failWith s!"the oracle answered {counts}"
+    let mut gases : List Nat := []
+    let mut below : List Nat := []
+    let mut reverts : List Nat := []
+    for (kind, count) in [("vector", accepted), ("rejected", refused)] do
+      for i in List.range count do
+        let answer ← oracle.ask [kind, toString i]
+        match answer.splitOn "\t" with
+        | [name, pk, m, sig] =>
+          match unhex? pk, unhex? m, unhex? sig with
+          | some pk, some m, some sig =>
+            let calldata := encode selector ⟨pk, m, sig⟩ .canonical
+            let result ← callVerifier oracle calldata
+            if kind = "vector" then
+              gases := result.gas :: gases
+              -- A byte of each padding in turn, on each vector.
+              let field := i % 3
+              let dirty := encode selector ⟨pk, m, sig⟩ (.dirty field 0 1)
+              reverts := (← callVerifier oracle dirty).gas :: reverts
+            if name = "python_sum_below_layer0" then
+              result.output === word 0
+              below := result.gas :: below
+          | _, _, _ => failWith s!"the oracle answered {answer.take 200}"
+        | _ => failWith s!"the oracle answered {answer.take 200}"
+    annotate s!"the gas of the vectors that are accepted: {gases.reverse}"
+    gases.min? === some 80638
+    gases.max? === some 80716
+    below === [23237]
+    ensure (reverts.all (· == revertGas) && !reverts.isEmpty)
+      s!"calls with a byte of padding set revert after {reverts.reverse}"
+
 end EvmProperty
