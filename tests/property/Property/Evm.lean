@@ -19,9 +19,9 @@ calls:
   takes, and in others, on which it must revert: the ABI decodes some of them
   to the same arguments;
 * calls that no signer and no encoder makes: bytes of padding set in more
-  than one place, or one bit of them alone, a counter of `2^16` or more, the
-  arguments in another order, a selector one bit away, a call with value, and
-  a code in the place of a hash.
+  than one place, or one bit of them alone, each bit of the selector and of
+  the head flipped alone, a counter of `2^16` or more, the arguments in
+  another order, a call with value, and a code in the place of a hash.
 
 The inputs of every KECCAK256 that the verifier runs are compared with the
 Keccak-256 inputs of `Spec.verify`, so a byte that the verifier hashes and
@@ -507,6 +507,68 @@ def entry (oracle : Oracle) (calldata : List UInt8) : Property IO := propertyM d
       classify "a call with 1 wei" (wei = 1)
       (← callWithValue oracle calldata wei).status === "revert"
 
+/-- The six words of the head of a call: where each starts in the canonical
+encoding, and its name. -/
+def headWords : List (Nat × String) :=
+  [(4, "the offset of the key"), (36, "the offset of the message"),
+    (68, "the offset of the signature"),
+    (keyAt - 32, "the length of the key"),
+    (messageAt - 32, "the length of the message"),
+    (signatureAt - 32, "the length of the signature")]
+
+/-- The call data with one bit flipped.  A bit is counted from the high bit
+of the byte at `first`. -/
+def flipFrom (calldata : List UInt8) (first bit : Nat) : List UInt8 :=
+  calldata.modify (first + bit / 8)
+    (· ^^^ ((128 : Nat) >>> (bit % 8)).toUInt8)
+
+/-- Each bit of the selector and of the six words of the head, flipped alone
+in a valid call: 1,568 calls, and the verifier reverts on every one before it
+hashes, as `decode` takes none of them.
+
+The verifier compares each word whole.  One that compares a word in its low
+bytes alone takes a call with a high bit set there, and answers it as the
+valid call.  The fourth property puts another value in one word of the head
+once in some fifty cases, and the Foundry test flips the lowest bit of each
+offset: neither sets a high bit of a word alone but by chance.  Here every
+bit is flipped, in every run. -/
+def headBits (oracle : Oracle) (selector calldata : List UInt8)
+    (bound : Option Nat) : Property IO := propertyM do
+  pure do
+    let fields := (0, 4, "the selector") ::
+      headWords.map fun (first, name) => (first, 32, name)
+    let mut taken : List String := []
+    let mut calls := 0
+    for (first, bytes, name) in fields do
+      -- The bits of this field on which the verifier does not revert, or
+      -- hashes first, and its answer on the first of them.
+      let mut bits : List Nat := []
+      let mut answer := ""
+      for bit in List.range (8 * bytes) do
+        let flipped := flipFrom calldata first bit
+        ensure (decode selector flipped).isNone
+          s!"`decode` takes a call with bit {bit} of {name} flipped"
+        let result ← callVerifier oracle flipped
+        calls := calls + 1
+        -- The hashes are held to the repository's verifier alone: another
+        -- may hash first and revert at the end.
+        let hashed := bound.isSome && result.inputs.length != 0
+        if result.status != "revert" || hashed then
+          if bits.isEmpty then
+            answer := s!"{showAnswer result} after \
+              {result.inputs.length} hashes"
+          bits := bit :: bits
+      match bits with
+      | [] => pure ()
+      | [bit] => taken := s!"bit {bit} of {name}: {answer}" :: taken
+      | last :: _ =>
+        taken := s!"{bits.length} bits of {name}, from bit \
+          {bits.getLastD 0} to bit {last}: {answer} on the first" :: taken
+    calls === 8 * (4 + 6 * 32)
+    ensure taken.isEmpty
+      s!"a bit flipped alone, and the verifier does not revert at once: \
+        {"; ".intercalate taken.reverse}"
+
 /-- A code of `V` digits whose sum the verifier must refuse or take: the target less 256 or 128, which a sum
   kept in one byte would take for it; next to the target; the target; every digit 0 or every digit 15; any.  And
   any bits after it. -/
@@ -590,6 +652,8 @@ def main (args : List String) : IO UInt32 := do
         ((verifierDigitSum oracle valid).withTests cases).withCoverFrom long),
       ("a selector one bit away, and a call with value, revert",
         ((entry oracle valid).withTests cases).withCoverFrom long),
+      ("each bit of the selector and of the head, flipped alone, reverts",
+        (headBits oracle selector valid none).withTests 1),
       ("the verifier answers as the specification, hash by hash",
         (((answersAsSpec oracle selector none).withTests cases).withCoverFrom long).withShrinks slow),
       ("bytes of padding, set in more than one place, revert",
@@ -614,6 +678,8 @@ def main (args : List String) : IO UInt32 := do
       ((verifierDigitSum oracle valid).withTests cases).withCoverFrom long),
     ("a selector one bit away, and a call with value, revert",
       ((entry oracle valid).withTests cases).withCoverFrom long),
+    ("each bit of the selector and of the head, flipped alone, reverts",
+      (headBits oracle selector valid (some bound)).withTests 1),
     ("the verifier answers as the specification, hash by hash",
       (((answersAsSpec oracle selector (some bound)).withTests cases).withCoverFrom long).withShrinks slow),
     ("bytes of padding, set in more than one place, revert",
