@@ -783,5 +783,8 @@ def main (args : List String) : IO UInt32 := do
       digits save",
       (((gasAsModel oracle selector).withTests cases).withCoverFrom
         long).withShrinks slow),
+    ("a call answers on the gas that it uses, and runs out on any less",
+      (((runsOnItsGas oracle selector).withTests quarter).withCoverFrom
+        (quarterOf long)).withShrinks slow),
     game] select
   pure (if ok then 0 else 1)
